@@ -180,7 +180,7 @@ export const SHOP_BY_ID = Object.fromEntries(SHOPS.map(s => [s.id, s]));
 // Each location: tier drives rarity, cats drive category weights, greed drives asking prices.
 // unlockAt on buildings = relationship needed with the owner.
 export const LOCATIONS = [
-  { id: 'miller', name: 'Miller Farm', owner: 'Old Man Miller', tier: 1, greed: 0.55, pos: [-480, -220],
+  { id: 'miller', persona: 'easygoing', name: 'Miller Farm', owner: 'Old Man Miller', tier: 1, greed: 0.55, pos: [-480, -220],
     cats: { tools: 3, auto: 2, furniture: 2, toys: 1.5, signs: 1, music: 0.5 },
     unlock: { start: true },
     buildings: [
@@ -190,7 +190,7 @@ export const LOCATIONS = [
     ],
     tips: [{ rel: 25, unlocks: 'hargrove', text: "Say, you ought to visit Mrs. Hargrove up the north road. Her late husband never threw out a single thing." }],
   },
-  { id: 'salvage', name: "Rusty's Salvage", owner: 'Rusty', tier: 2, greed: 0.6, pos: [520, -260],
+  { id: 'salvage', persona: 'horsetrader', name: "Rusty's Salvage", owner: 'Rusty', tier: 2, greed: 0.6, pos: [520, -260],
     cats: { auto: 4, signs: 2, tools: 2.5, toys: 1 },
     unlock: { hint: 'Ask Dusty Dave at the Pickers Hangout.' },
     buildings: [
@@ -200,7 +200,7 @@ export const LOCATIONS = [
     ],
     tips: [{ rel: 30, unlocks: 'drivein', text: "Vern out at the old Starlite Drive-In is finally clearing house. Tell him Rusty sent ya." }],
   },
-  { id: 'hargrove', name: 'Hargrove Estate', owner: 'Mrs. Hargrove', tier: 2, greed: 0.68, pos: [-400, 500],
+  { id: 'hargrove', persona: 'sentimental', name: 'Hargrove Estate', owner: 'Mrs. Hargrove', tier: 2, greed: 0.68, pos: [-400, 500],
     cats: { furniture: 4, toys: 2.5, music: 2.5, signs: 1 },
     unlock: { hint: 'Old Man Miller might know someone (build your relationship).' },
     buildings: [
@@ -210,7 +210,7 @@ export const LOCATIONS = [
     ],
     tips: [],
   },
-  { id: 'drivein', name: 'Starlite Drive-In', owner: 'Vern', tier: 3, greed: 0.65, pos: [420, 540],
+  { id: 'drivein', persona: 'chatty', name: 'Starlite Drive-In', owner: 'Vern', tier: 3, greed: 0.65, pos: [420, 540],
     cats: { signs: 4, music: 3, auto: 2, toys: 2 },
     unlock: { hint: 'Marge at the Hangout knows it (Lv 4) - or get friendly with Rusty.' },
     buildings: [
@@ -220,7 +220,7 @@ export const LOCATIONS = [
     ],
     tips: [],
   },
-  { id: 'compound', name: "Colonel's Compound", owner: 'The Colonel', tier: 4, greed: 0.7, pos: [0, -780],
+  { id: 'compound', persona: 'stubborn', name: "Colonel's Compound", owner: 'The Colonel', tier: 4, greed: 0.7, pos: [0, -780],
     cats: { militaria: 5, auto: 2.5, tools: 2, signs: 1.5 },
     unlock: { hint: 'A partner picker might have the connection...' },
     buildings: [
@@ -230,7 +230,7 @@ export const LOCATIONS = [
     ],
     tips: [{ rel: 40, unlocks: 'warehouse', text: "Vandermeer's warehouse. Lifetime of collecting, and his heirs want it gone. You've earned the address, soldier." }],
   },
-  { id: 'warehouse', name: "Collector's Warehouse", owner: 'Mr. Vandermeer', tier: 5, greed: 0.75, pos: [820, 160],
+  { id: 'warehouse', persona: 'shrewd', name: "Collector's Warehouse", owner: 'Mr. Vandermeer', tier: 5, greed: 0.75, pos: [820, 160],
     cats: { toys: 2, signs: 2, auto: 2, furniture: 2, tools: 1, music: 2, militaria: 1.5 },
     unlock: { hint: 'The Colonel - or Old Pete at the Hangout - knows the way.' },
     buildings: [
@@ -262,8 +262,40 @@ export const SKILLS = {
   haggle:   { name: 'Haggling',      desc: 'Owners accept lower offers; shops pay more.' },
   strength: { name: 'Strength',      desc: 'Lift heavier things and throw them further.' },
   charm:    { name: 'Charm',         desc: 'Build relationships faster.' },
+  restore:  { name: 'Restoration',   desc: 'Better odds (and fewer botches) at the home workbench.' },
 };
 export const SKILL_MAX = 10;
+
+// Owner personalities drive how they haggle.
+// patience: offers before they refuse · floorAdj: shifts the lowest acceptable offer · move: how far a counter moves toward you
+// bundleDisc: extra discount on multi-item deals · bluff: chance a walk-away bluff works · tellAcc: how honest their tells are
+export const PERSONAS = {
+  easygoing:   { name: 'Easygoing',    desc: 'Patient and fair. Moves a lot on price.', patience: 4, floorAdj: -0.03, move: 0.6, bundleDisc: 0.02, bluff: 0.55, tellAcc: 0.75, askMul: 1.0 },
+  horsetrader: { name: 'Horse-trader', desc: 'Loves a package deal, rarely falls for a bluff.', patience: 3, floorAdj: 0.02, move: 0.45, bundleDisc: 0.09, bluff: 0.2, tellAcc: 0.55, askMul: 1.05 },
+  sentimental: { name: 'Sentimental',  desc: 'Attached to furniture and toys - prices them high. Relationship matters a lot.', patience: 3, floorAdj: 0, move: 0.5, bundleDisc: 0.03, bluff: 0.45, tellAcc: 0.7, askMul: 1.0, attached: ['furniture', 'toys'] },
+  chatty:      { name: 'Chatty',       desc: 'Talks too much - their tells are almost always honest.', patience: 4, floorAdj: 0, move: 0.5, bundleDisc: 0.04, bluff: 0.5, tellAcc: 0.95, askMul: 1.0 },
+  stubborn:    { name: 'Stubborn',     desc: 'Little patience, small moves. Lowballs cost double, but a firm fair offer lands.', patience: 2, floorAdj: 0.04, move: 0.3, bundleDisc: 0.03, bluff: 0.15, tellAcc: 0.6, askMul: 0.95, firm: true },
+  shrewd:      { name: 'Shrewd',       desc: 'Knows what things are worth. The way in is a big bundle.', patience: 3, floorAdj: 0.03, move: 0.4, bundleDisc: 0.1, bluff: 0.3, tellAcc: 0.5, askMul: 1.1 },
+};
+
+// What owners mutter about the price. Keyed by how the ask compares to true value.
+export const TELLS = {
+  cheap:  ['"Eh, it\'s just been collecting dust."', '"Wife wants it gone, honestly."', '"Don\'t even know what that is. Make me an offer."', '"Been tripping over that for years."'],
+  fair:   ['"That\'s about what it\'s worth, I reckon."', '"Seen a few like that go around this price."', '"Fair\'s fair."'],
+  pricey: ['"Oh, that\'s a real nice piece. I know what it\'s worth."', '"Fella from the city offered me plenty for that."', '"I looked it up on the computer."', '"That one\'s special."'],
+};
+
+// Collectors who post on the wanted board.
+export const COLLECTORS = ['Gus the Gearhead', 'Aunt Dottie', 'Professor Lim', 'Rhonda from Reno', 'The Twins', 'Big Earl', 'Mrs. Okafor', 'A guy named Tad'];
+
+// Home workbench restoration jobs.
+export const RESTORE_JOBS = {
+  clean: { name: 'Clean & tune-up', steps: 1, costMul: 0.08, minCost: 10, days: 1, base: 0.75, botch: 0 },
+  full:  { name: 'Full restoration', steps: 2, costMul: 0.25, minCost: 40, days: 2, base: 0.5, botch: 0.35 },
+};
+// Collectors of these prefer original paint: fully restored pieces lose some value.
+export const PURIST_CATS = ['signs', 'militaria'];
+export const PURIST_MULT = 0.8;
 
 export const UPGRADES = [
   { id: 'prybar',     name: 'Pry Bar',            cost: 150,  desc: 'Open nailed-shut crates (they often hide good stuff).' },
@@ -273,6 +305,7 @@ export const UPGRADES = [
   { id: 'trailer',    name: 'Utility Trailer',    cost: 1800, desc: '+10 cargo space on any vehicle.' },
   { id: 'pickup',     name: 'Pickup Truck',       cost: 6000, desc: '18 cargo, hauls huge finds. Requires a partner.', needs: 'partner' },
   { id: 'dolly',      name: 'Hand Truck',         cost: 1200, desc: '+50% lifting capacity.' },
+  { id: 'bench2',     name: 'Second Workbench',   cost: 1500, desc: 'Run two restoration jobs at once at home.' },
 ];
 export const UPGRADE_BY_ID = Object.fromEntries(UPGRADES.map(u => [u.id, u]));
 
@@ -303,6 +336,10 @@ export const RESTOCK_DAYS = 3;
 export const MILESTONES = [
   { id: 'first_buy', name: 'First Pick', desc: 'Buy your first find.' },
   { id: 'first_sale', name: 'Open for Business', desc: 'Sell a find in town.' },
+  { id: 'bundle', name: 'Package Deal', desc: 'Buy a bundle of 3+ finds in one offer.' },
+  { id: 'request', name: 'Special Order', desc: 'Fill a collector request on the wanted board.' },
+  { id: 'restore', name: 'Elbow Grease', desc: 'Successfully restore a find.' },
+  { id: 'counter_sale', name: 'Behind the Counter', desc: 'Sell to a customer in person in your shop.' },
   { id: 'big_profit', name: 'Score!', desc: 'Make $500+ profit on a single item.' },
   { id: 'loc3', name: 'Back Roads', desc: 'Unlock 3 locations.' },
   { id: 'lvl5', name: 'Seasoned Picker', desc: 'Reach level 5.' },

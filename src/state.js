@@ -2,6 +2,7 @@
 import {
   FINDS, FIND_BY_ID, LOCATIONS, LOCATION_BY_ID, BUILDING_BY_ID, CONDITIONS, TIER_RARITY, SHOPS, SHOP_BY_ID,
   VEHICLES, UPGRADE_BY_ID, OWN_SHOP, GARAGE_CAP, LIVING_COST, RESTOCK_DAYS, GAS_PER_KM, MILESTONES, CATEGORIES, SKILL_MAX,
+  PERSONAS, TELLS, COLLECTORS, RESTORE_JOBS, PURIST_CATS, PURIST_MULT,
 } from './data.js';
 
 const SAVE_KEY = 'greybox-picker-save-v1';
@@ -37,7 +38,7 @@ export function newState() {
     money: 300,
     day: 1,
     xp: 0, level: 1, skillPoints: 2,
-    skills: { eye: 1, appraise: 1, haggle: 1, strength: 1, charm: 1 },
+    skills: { eye: 1, appraise: 1, haggle: 1, strength: 1, charm: 1, restore: 1 },
     upgrades: {},
     vehicle: 'car',
     cargo: [], garage: [],
@@ -57,6 +58,9 @@ export function newState() {
     stats: { earned: 0, spent: 0, sold: 0, bought: 0, bestProfit: 0, bestSale: null, km: 0 },
     uid: 1,
     pendingGas: 0,
+    haggleMem: {},     // deal key -> { day, ask, patience } (owners remember today's haggling)
+    requests: [],      // collector wanted board
+    workshop: [],      // restoration jobs { item, job, daysLeft }
     log: [],
   };
 }
@@ -70,6 +74,7 @@ export function load() {
     if (!raw) return false;
     const s = JSON.parse(raw);
     G.s = Object.assign(newState(), s);
+    G.s.skills = Object.assign(newState().skills, G.s.skills); // saves from before new skills
     return true;
   } catch (e) { return false; }
 }
@@ -100,7 +105,7 @@ export const getRel = loc => G.s.rel[loc] || 0;
 
 export function netWorth() {
   let w = G.s.money;
-  for (const it of [...G.s.cargo, ...G.s.garage]) w += it.value * 0.6;
+  for (const it of [...G.s.cargo, ...G.s.garage, ...G.s.workshop.map(j => j.item)]) w += it.value * 0.6;
   if (G.s.shop) { w += OWN_SHOP.price * 0.8; for (const it of G.s.shop.display) w += it.value * 0.6; }
   if (G.s.vehicle === 'pickup') w += 4000;
   return Math.round(w);
@@ -211,30 +216,82 @@ export function estimate(item) {
   const round = v => v < 100 ? Math.round(v / 5) * 5 : v < 1000 ? Math.round(v / 10) * 10 : Math.round(v / 50) * 50;
   return { lo: round(lo), hi: Math.max(round(hi), round(lo) + 5), showCond: a >= 3, showRarity: a >= 7 };
 }
+export const locOf = item => BUILDING_BY_ID[item.bId].loc;
+export const personaOf = locId => PERSONAS[LOCATION_BY_ID[locId].persona];
+// Sentimental owners mark up things they're attached to (less so once they trust you).
+export const isAttached = item => (personaOf(locOf(item)).attached || []).includes(FIND_BY_ID[item.findId].cat);
 export function askingPrice(item) {
-  const L = LOCATION_BY_ID[BUILDING_BY_ID[item.bId].loc];
-  const greed = L.greed * (1 - getRel(L.id) * 0.0025);
-  return Math.max(5, Math.round(item.value * greed * item.askMul / 5) * 5);
+  const L = LOCATION_BY_ID[locOf(item)];
+  const P = personaOf(L.id);
+  const greed = L.greed * (1 - getRel(L.id) * 0.0025) * P.askMul;
+  const attached = isAttached(item) ? 1.35 - getRel(L.id) * 0.004 : 1;
+  return Math.max(5, Math.round(item.value * greed * item.askMul * attached / 5) * 5);
 }
-// Probability the owner accepts an offer.
-export function acceptChance(item, offer, ask) {
+// Bundles: the more you take off their hands, the bigger the discount.
+export const bundleDiscount = (locId, n) => n <= 1 ? 0 : Math.min(0.15, 0.04 * (n - 1)) + personaOf(locId).bundleDisc;
+export const bundleAsk = items => {
+  const sum = items.reduce((t, it) => t + askingPrice(it), 0);
+  return Math.max(5, Math.round(sum * (1 - bundleDiscount(locOf(items[0]), items.length)) / 5) * 5);
+};
+// Probability the owner accepts an offer (n = items in the deal).
+export function acceptChance(locId, offer, ask, n = 1) {
   const r = offer / ask;
   if (r >= 1) return 1;
-  const L = BUILDING_BY_ID[item.bId].loc;
-  const floor = 0.78 - skill('haggle') * 0.03 - getRel(L) * 0.0025;
-  return clamp((r - floor) / 0.22, 0, 1);
+  const P = personaOf(locId);
+  const floor = 0.78 + P.floorAdj - skill('haggle') * 0.03 - getRel(locId) * 0.0025 - (n > 1 ? Math.min(0.08, 0.02 * n) : 0);
+  let c = clamp((r - floor) / 0.22, 0, 1);
+  if (P.firm && r >= 0.85) c = Math.min(1, c + 0.25);
+  return c;
+}
+// Owners' tells: hints about whether the ask is a steal or a rip-off. Honesty depends on persona + appraisal.
+export function tellFor(item) {
+  const P = personaOf(locOf(item));
+  const rng = mulberry32(hashStr('tell' + item.uid + G.s.day));
+  const ratio = askingPrice(item) / item.value;
+  const truth = ratio < 0.5 ? 'cheap' : ratio < 0.8 ? 'fair' : 'pricey';
+  const honest = rng() < Math.min(0.98, P.tellAcc + skill('appraise') * 0.02);
+  const keys = Object.keys(TELLS);
+  const k = honest ? truth : keys.filter(x => x !== truth)[Math.floor(rng() * 2)];
+  return TELLS[k][Math.floor(rng() * TELLS[k].length)];
+}
+export const dealKey = items => items.map(i => i.uid).sort().join('|');
+export function getMem(items) {
+  const m = G.s.haggleMem[dealKey(items)];
+  return m && m.day === G.s.day ? m : null;
+}
+export function setMem(items, ask, patience, bluffed) {
+  // forget yesterday's haggling
+  for (const k in G.s.haggleMem) if (G.s.haggleMem[k].day !== G.s.day) delete G.s.haggleMem[k];
+  G.s.haggleMem[dealKey(items)] = { day: G.s.day, ask, patience, bluffed: !!bluffed };
+  save();
 }
 
 // ---------- Buying ----------
-export function canCarry(item) {
-  const f = FIND_BY_ID[item.findId];
-  if (f.size > vehicle().maxSize) return `Too big for the ${vehicle().name}. You'll need a pickup.`;
-  if (cargoUsed() + f.size > cargoCap()) return `No room - your vehicle is full (${cargoUsed()}/${cargoCap()}). Unload in town.`;
+export function canCarry(items) {
+  items = [].concat(items);
+  const big = items.find(it => FIND_BY_ID[it.findId].size > vehicle().maxSize);
+  if (big) return `${FIND_BY_ID[big.findId].name} is too big for the ${vehicle().name}. You'll need a pickup.`;
+  const need = items.reduce((t, it) => t + FIND_BY_ID[it.findId].size, 0);
+  if (cargoUsed() + need > cargoCap()) return `No room - need ${need} cargo, have ${cargoCap() - cargoUsed()} free (${cargoUsed()}/${cargoCap()}). Unload in town.`;
   return null;
 }
-export function buyItem(item, price) {
+// Buy several finds for one price; split the price across them by asking price.
+export function buyBundle(items, price) {
+  if (items.length === 1) return buyItem(items[0], price);
+  const asks = items.map(askingPrice), total = asks.reduce((a, b) => a + b, 0);
+  let left = price;
+  items.forEach((it, i) => {
+    const part = i === items.length - 1 ? left : Math.round(price * asks[i] / total);
+    left -= part;
+    buyItem(it, part, true);
+  });
+  addRel(locOf(items[0]), 2 + items.length);
+  if (items.length >= 3) milestone('bundle');
+  save(); events.change();
+}
+export function buyItem(item, price, inBundle) {
   const f = FIND_BY_ID[item.findId];
-  const loc = BUILDING_BY_ID[item.bId].loc;
+  const loc = locOf(item);
   G.s.money -= price;
   G.s.stats.spent += price; G.s.stats.bought++;
   const epoch = restockEpoch();
@@ -245,7 +302,7 @@ export function buyItem(item, price) {
   const c = (G.s.catalog[f.id] ||= { seen: true, bought: 0, best: 0 });
   c.bought++;
   const ask = askingPrice(item);
-  addRel(loc, 3 + Math.min(6, price / 150) + (price >= ask * 0.9 ? 2 : 0));
+  addRel(loc, (inBundle ? 1.5 : 3) + Math.min(6, price / 150) + (!inBundle && price >= ask * 0.9 ? 2 : 0));
   addXP(10 + f.rarity * 8);
   milestone('first_buy');
   if (f.rarity === 5) milestone('legendary');
@@ -322,6 +379,102 @@ export function haggleShop(shopId, uid) {
   return ok;
 }
 
+// ---------- Collector wanted board ----------
+export const requestMatches = (r, it) => r.findId ? it.findId === r.findId : FIND_BY_ID[it.findId].cat === r.cat && FIND_BY_ID[it.findId].rarity >= r.minRarity;
+export const requestPrice = (r, it) => Math.round(it.value * r.mult);
+export const requestLabel = r => r.findId ? FIND_BY_ID[r.findId].name : `any ${RARITY_NAMES[r.minRarity]}+ ${CATEGORIES[r.cat].name}`;
+const RARITY_NAMES = [null, 'Common', 'Uncommon', 'Rare', 'Epic', 'Legendary'];
+export function refreshRequests() {
+  const s = G.s;
+  s.requests = s.requests.filter(r => r.expires >= s.day);
+  const want = 3 + (s.shop ? 2 : 0);
+  const rng = mulberry32(hashStr('req' + s.day + ':' + s.requests.length));
+  // collectors ask for things from places you can actually reach (plus a little beyond)
+  const cats = new Set();
+  let maxTier = 1;
+  for (const id of s.unlockedLocs) { const L = LOCATION_BY_ID[id]; Object.keys(L.cats).forEach(c => cats.add(c)); maxTier = Math.max(maxTier, L.tier); }
+  const catList = [...cats];
+  let guard = 0;
+  while (s.requests.length < want && guard++ < 20) {
+    const specific = rng() < 0.5;
+    const cat = catList[Math.floor(rng() * catList.length)];
+    const r = { id: s.uid++, who: COLLECTORS[Math.floor(rng() * COLLECTORS.length)], expires: s.day + 4 + Math.floor(rng() * 5) };
+    if (specific) {
+      const pool = FINDS.filter(f => f.cat === cat && f.rarity <= Math.min(5, maxTier + 1));
+      r.findId = pool[Math.floor(rng() * pool.length)].id;
+      r.mult = +(1.7 + rng() * 0.6).toFixed(2);
+    } else {
+      r.cat = cat; r.minRarity = 1 + Math.floor(rng() * Math.min(3, maxTier));
+      r.mult = +(1.35 + r.minRarity * 0.1 + rng() * 0.3).toFixed(2);
+    }
+    if (s.requests.some(o => o.findId && o.findId === r.findId || o.cat && o.cat === r.cat)) continue;
+    s.requests.push(r);
+  }
+}
+export function wantedBy(findOrItem) {
+  return G.s.requests.find(r => requestMatches(r, findOrItem));
+}
+export function fulfillRequest(reqId, uid) {
+  const r = G.s.requests.find(x => x.id === reqId);
+  const it = findOwned(uid);
+  if (!r || !it || !requestMatches(r, it)) return;
+  removeOwned(uid);
+  recordSale(it, requestPrice(r, it));
+  addXP(30);
+  G.s.requests.splice(G.s.requests.indexOf(r), 1);
+  toast(`${r.who} is thrilled with the ${FIND_BY_ID[it.findId].name}!`, 'gold');
+  milestone('request');
+  checkMilestones(); save(); events.change();
+}
+
+// ---------- Restoration workbench ----------
+export const benchSlots = () => G.s.upgrades.bench2 ? 2 : 1;
+export const restoreCost = (it, job) => Math.max(RESTORE_JOBS[job].minCost, Math.round(it.value * RESTORE_JOBS[job].costMul / 5) * 5);
+export const restoreChance = job => Math.min(0.97, RESTORE_JOBS[job].base + (skill('restore') - 1) * 0.05);
+export function restorePreview(it, job) {
+  const J = RESTORE_JOBS[job];
+  const to = Math.min(CONDITIONS.length - 1, it.cond + J.steps);
+  const purist = job === 'full' && PURIST_CATS.includes(FIND_BY_ID[it.findId].cat);
+  return { to, value: Math.round(it.value / CONDITIONS[it.cond].mult * CONDITIONS[to].mult * (purist ? PURIST_MULT : 1)), purist };
+}
+export function canRestore(it, job) {
+  if (G.s.workshop.length >= benchSlots()) return 'Workbench is busy.';
+  if (it.cond >= CONDITIONS.length - 1) return 'Already mint.';
+  if (job === 'full' && it.restored) return 'Already fully restored.';
+  if (G.s.money < restoreCost(it, job)) return 'Not enough cash.';
+  return null;
+}
+export function startRestore(uid, job) {
+  const it = findOwned(uid);
+  if (!it || canRestore(it, job)) return;
+  G.s.money -= restoreCost(it, job);
+  it.paid += restoreCost(it, job); // counts toward cost basis, so profit stays honest
+  removeOwned(uid);
+  G.s.workshop.push({ item: it, job, daysLeft: RESTORE_JOBS[job].days });
+  save(); events.change();
+}
+function finishRestore(j) {
+  const it = j.item, J = RESTORE_JOBS[j.job], f = FIND_BY_ID[it.findId];
+  const from = CONDITIONS[it.cond].name, oldValue = it.value;
+  const roll = Math.random();
+  const ok = roll < restoreChance(j.job);
+  let steps = 0, note;
+  if (ok) {
+    steps = J.steps + (Math.random() < (skill('restore') - 1) * 0.025 ? 1 : 0);
+    note = steps > J.steps ? 'Came out better than expected!' : 'Looks great.';
+  } else if (Math.random() < J.botch * (1 - (skill('restore') - 1) * 0.06)) {
+    steps = -1; note = 'Botched it - stripped too much original finish.';
+  } else note = "Couldn't do much with it.";
+  const to = clamp(it.cond + steps, 0, CONDITIONS.length - 1);
+  const purist = j.job === 'full' && ok && PURIST_CATS.includes(f.cat) && !it.restored;
+  it.value = Math.round(it.value / CONDITIONS[it.cond].mult * CONDITIONS[to].mult * (purist ? PURIST_MULT : 1));
+  it.cond = to;
+  if (j.job === 'full' && ok) it.restored = true;
+  G.s.garage.push(it);
+  if (ok) { addXP(15 + steps * 5); milestone('restore'); }
+  return `Workbench: ${f.name} ${from} -> ${CONDITIONS[to].name} (${fmt(oldValue)} -> ${fmt(it.value)}). ${note}${purist ? ' (Purists knock a bit off for non-original paint.)' : ''}`;
+}
+
 // ---------- Day cycle ----------
 export function sleep() {
   const report = [];
@@ -330,7 +483,13 @@ export function sleep() {
   s.money -= LIVING_COST;
   if (s.pendingGas > 0) { report.push(`Gas: -${fmt(s.pendingGas)}`); s.money -= s.pendingGas; s.pendingGas = 0; }
   if (s.shop) report.push(...runShopDay());
+  for (const j of [...s.workshop]) {
+    if (--j.daysLeft <= 0) { s.workshop.splice(s.workshop.indexOf(j), 1); report.push(finishRestore(j)); }
+  }
   s.day++;
+  const before = s.requests.length;
+  refreshRequests();
+  if (s.requests.length > before) report.push(`${s.requests.length - before} new request${s.requests.length - before > 1 ? 's' : ''} on the collectors' wanted board.`);
   for (const it of [...s.cargo, ...s.garage]) delete it.bump;
   ensureDemand();
   if (s.day % RESTOCK_DAYS === 1) report.push('Word is the locations have new stuff turned up (restocked).');
@@ -387,6 +546,17 @@ export function runShopDay() {
       sh.display.push(p[1]); restocked++;
     }
     if (restocked) out.push(`Manager restocked ${restocked} display slot${restocked > 1 ? 's' : ''}.`);
+    // Fill collector requests before dumping surplus on other stores.
+    for (const r of [...G.s.requests]) {
+      const it = [...sh.storage, ...G.s.garage].find(x => requestMatches(r, x));
+      if (!it) continue;
+      const arr = sh.storage.includes(it) ? sh.storage : G.s.garage;
+      arr.splice(arr.indexOf(it), 1);
+      const price = requestPrice(r, it);
+      recordSale(it, price, true); addXP(30);
+      G.s.requests.splice(G.s.requests.indexOf(r), 1);
+      out.push(`Manager delivered a ${FIND_BY_ID[it.findId].name} to ${r.who} for ${fmt(price)}.`);
+    }
     // Sell surplus storage to best outside shop.
     let surplusN = 0, surplusRev = 0;
     for (const arr of [sh.storage, G.s.garage]) {

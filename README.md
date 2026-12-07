@@ -23,7 +23,8 @@ Then open the URL Vite prints. `npm run build` makes a static build in `dist/`.
 | WASD + mouse | Move / look (click to capture the mouse, or hold right-click) |
 | E | Interact: doors, people, enter/exit vehicle, pick up / drop |
 | Left click | Throw what you're holding, or shove whatever you're looking at |
-| B | Make an offer on the find you're looking at |
+| B | Make an offer on the find you're looking at (or on your whole pile) |
+| T | Add / remove a find from your bundle pile |
 | F | Flashlight (indoors) |
 | Shift / Space | Sprint / jump; boost / handbrake when driving |
 | M / I / K / J / H | Map (fast travel) / Inventory / Skills / Journal / Help |
@@ -39,6 +40,40 @@ Then open the URL Vite prints. `npm run build` makes a static build in `dist/`.
 4. **Sell** in town. Each shop buys different categories at different rates, and demand shifts daily.
    The Hangout rumor tells you which shop is paying a premium today.
 5. **Sleep** at home to end the day: you pay living costs and gas, locations restock every 3 days.
+
+## Deeper systems
+
+### Negotiation
+- Every owner has a **personality**: Easygoing (Miller), Horse-trader (Rusty), Sentimental (Mrs. Hargrove),
+  Chatty (Vern), Stubborn (the Colonel), Shrewd (Vandermeer). Personality sets their patience, how far each
+  counter-offer moves, how big a bundle discount they give, how often a bluff works, and how honest their tells are.
+- **Tells**: look at a find and the owner mutters something ("Wife wants it gone..." vs. "I looked it up on the
+  computer"). Tells hint at whether the ask is a steal or a rip-off. Chatty owners rarely lie. Appraisal makes
+  tells more reliable.
+- **Bundles**: press T to add finds to your pile, then B to make one offer on the lot. Bigger piles get bigger discounts.
+- **Walk away (bluff)**: head for the door and they may call you back with a better price, once per deal.
+- Owners **remember** today's haggling: come back and the price and their patience are where you left them.
+- Sentimental owners mark up things they're attached to, less so as your relationship grows.
+
+### Collectors' wanted board
+- Found at the Pickers' Hangout and on the wall of your own shop. Collectors post specific finds
+  ("Rocking Horse") or categories ("any Rare+ Signs") and pay 1.4-2.3x value. Requests expire after a few days and new ones
+  arrive overnight. They only ask for categories you can find in locations you've unlocked.
+- Finds that match show **★ WANTED** when you inspect them in a barn, and a ★ in shop sell lists.
+- Once you have a store manager, they deliver matching stock to collectors overnight.
+
+### Restoration workbench
+- At home, open the workbench. **Clean & tune-up** (+1 condition, safe) or **Full restoration** (+2 condition, can botch).
+  Jobs finish overnight. The cost is added to the item's cost basis.
+- New **Restoration** skill improves the odds and reduces botches. Bud's sells a **second workbench**.
+- Purists: fully restored Signs and Militaria lose 20% of their value. Sometimes original paint wins.
+
+### Your shop, live
+- Once you own the store, walking in puts you on a **3D shop floor**: your display items sit on pedestals with
+  price tags, and customers wander in, browse and bring offers to the counter.
+- **Reverse haggling**: accept, counter (they'll often pay a bit more, but push too hard and they walk), or decline.
+- A hired manager stands behind the counter and closes sales at the customer's opening offer. The overnight sim
+  still runs while you're out picking. The back office (counter or any pedestal) manages display, markup and staff.
 
 ## Progression (early to endgame)
 
@@ -62,5 +97,6 @@ Progress saves to localStorage automatically. Reset it from the Journal (J).
 - `src/state.js`: save state, economy maths (appraisal, asking prices, haggling, shop offers), XP, the day cycle, and own-shop simulation.
 - `src/overworld.js`: town, roads, locations, the on-foot walker and the arcade car.
 - `src/interior.js`: procedural building interiors with cannon-es physics: digging, grabbing, throwing, crates and offers.
-- `src/ui.js`: the HUD and all menu panels (shops, haggle, hangout, dealer, own shop, map, journal).
+- `src/shopfloor.js`: the walkable own-shop floor: pedestals, customer AI, counter sales.
+- `src/ui.js`: the HUD and all menu panels (shops, haggle/bundles, wanted board, workbench, customer counter, hangout, dealer, own shop, map, journal).
 - `src/meshes.js`: greybox mesh, label and sign helpers.

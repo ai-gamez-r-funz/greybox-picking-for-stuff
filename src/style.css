@@ -54,3 +54,4 @@ canvas.map { width: 100%; max-width: 520px; border-radius: 8px; }
 table.keys td { padding: 2px 12px 2px 0; } table.keys td:first-child { color: #e8c060; font-weight: 600; white-space: nowrap; }
 ul { margin: 6px 0; padding-left: 20px; }
 #lockhint { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); background: rgba(0,0,0,.6); padding: 6px 14px; border-radius: 6px; color: #ffe7a8; pointer-events: none; display: none; }
+.wanted { color: #ffd34d; font-weight: 700; margin-top: 4px; }

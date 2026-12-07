@@ -5,7 +5,7 @@ import * as CANNON from 'cannon-es';
 import { FIND_BY_ID, JUNK_BY_ID, BUILDING_BY_ID, LOCATION_BY_ID, CATEGORIES, RARITY, CONDITIONS } from './data.js';
 import {
   G, mulberry32, hashStr, rollFindsForBuilding, restockEpoch, estimate, askingPrice, liftLimit, throwPower,
-  sparkleRadius, markSeen, fmt,
+  sparkleRadius, markSeen, fmt, tellFor, wantedBy, requestLabel, bundleAsk, isAttached,
 } from './state.js';
 import { buildParts, box, mat, catColor, label } from './meshes.js';
 
@@ -45,6 +45,7 @@ export class Interior {
     this.ray = new THREE.Raycaster();
     this.ray.far = 3.4;
     this.yaw = 0; this.pitch = 0;
+    this.pile = [];
   }
 
   enter(bId) {
@@ -65,7 +66,7 @@ export class Interior {
     this.playerMat = new CANNON.Material('player');
     this.world.addContactMaterial(new CANNON.ContactMaterial(this.objMat, this.objMat, { friction: 0.45, restitution: 0.1 }));
     this.world.addContactMaterial(new CANNON.ContactMaterial(this.playerMat, this.objMat, { friction: 0, restitution: 0 }));
-    this.objs = []; this.held = null;
+    this.objs = []; this.held = null; this.pile = [];
 
     const { w, d, h } = B;
     // lights
@@ -334,6 +335,8 @@ export class Interior {
   removeObj(o) {
     this.scene.remove(o.mesh);
     if (o.sparkle) this.scene.remove(o.sparkle);
+    if (o.tag) this.scene.remove(o.tag);
+    if (this.pile.includes(o)) this.pile.splice(this.pile.indexOf(o), 1);
     this.world.removeBody(o.body);
     this.objs.splice(this.objs.indexOf(o), 1);
     if (this.held === o) this.held = null;
@@ -405,6 +408,9 @@ export class Interior {
 
     // sparkles
     const R = sparkleRadius(), t = performance.now() / 1000;
+    for (const o of this.pile) {
+      o.tag.position.set(o.body.position.x, o.body.position.y + o.size.y / 2 + 0.55, o.body.position.z);
+    }
     for (const o of this.objs) {
       if (!o.sparkle) continue;
       const d = o.body.position.distanceTo(pp);
@@ -459,6 +465,11 @@ export class Interior {
       rarity: e.showRarity || G.s.catalog[f.id]?.bought ? RARITY[f.rarity] : null,
       ask: refused ? 'Not for sale today' : fmt(askingPrice(it)),
       mass: f.mass, size: f.size,
+      tell: refused ? null : tellFor(it),
+      attached: isAttached(it),
+      wanted: (w => w ? `${w.who} wants ${requestLabel(w)}` : null)(wantedBy(it)),
+      inPile: this.pile.includes(o),
+      pile: this.pile.length ? `Pile: ${this.pile.length} item${this.pile.length > 1 ? 's' : ''}, bundle ask ${fmt(bundleAsk(this.pile.map(p => p.item)))}` : null,
     };
   }
 
@@ -467,7 +478,7 @@ export class Interior {
   prompt() {
     if (this.held) {
       const f = this.held.kind === 'find';
-      return `[E] drop   [LMB] throw${f ? '   [B] make an offer' : ''}`;
+      return `[E] drop   [LMB] throw${f ? `   [B] make an offer   [T] ${this.pile.includes(this.held) ? 'remove from' : 'add to'} pile` : ''}`;
     }
     const o = this.look?.obj;
     if (o) {
@@ -476,10 +487,11 @@ export class Interior {
       if (o.kind === 'crate') s = G.s.upgrades.prybar ? '[E] pry open crate' : 'Nailed shut - a pry bar from Bud\'s would open it';
       else if (o.mass > lim) s = (o.find?.size >= 8 && !G.s.partner) ? `Two-person job! (${o.mass}kg)` : `Too heavy to lift (${o.mass}kg > ${Math.round(lim)}kg) - shove it [LMB]`;
       else s = `[E] pick up ${o.kind === 'junk' ? o.name.toLowerCase() : ''}`;
-      if (o.kind === 'find') s += '   [B] make an offer';
+      if (o.kind === 'find') s += this.pile.includes(o) ? `   [B] offer on pile (${this.pile.length})   [T] remove from pile` : `   [B] make an offer   [T] add to pile`;
       return s + '   [LMB] shove';
     }
     if (this.nearDoor()) return `[E] leave the ${this.B.name}`;
+    if (this.pile.length) return `[B] make one offer on your pile of ${this.pile.length}`;
     return '';
   }
 
@@ -548,14 +560,35 @@ export class Interior {
     }
   }
 
-  offer() {
-    const o = this.held?.kind === 'find' ? this.held : (this.look?.obj?.kind === 'find' ? this.look.obj : null);
+  targetFind() { return this.held?.kind === 'find' ? this.held : (this.look?.obj?.kind === 'find' ? this.look.obj : null); }
+
+  // Bundle pile: tag several finds, then make one offer for the lot.
+  togglePile() {
+    const o = this.targetFind();
     if (!o) return;
-    if (G.s.refused[o.item.uid] === G.s.day) { this.hooks.toast(`${this.L.owner}: "I told ya, that one's not for sale today."`); return; }
-    this.hooks.openHaggle(o.item, () => {
-      const p = o.body.position;
-      this.poof(new THREE.Vector3(p.x, p.y, p.z));
-      this.removeObj(o);
+    if (this.pile.includes(o)) {
+      this.pile.splice(this.pile.indexOf(o), 1);
+      this.scene.remove(o.tag);
+      return;
+    }
+    if (G.s.refused[o.item.uid] === G.s.day) { this.hooks.toast(`${this.L.owner}: "That one's not for sale today."`); return; }
+    if (!o.tag) o.tag = label('IN PILE', { height: 0.22, bg: 'rgba(40,140,60,0.9)', depthTest: false });
+    this.scene.add(o.tag);
+    this.pile.push(o);
+    this.hooks.toast(`Added ${o.name} to the pile (${this.pile.length}). Bigger bundles get bigger discounts - press B to offer.`);
+  }
+
+  offer() {
+    const o = this.targetFind();
+    const objs = this.pile.length && (!o || this.pile.includes(o)) ? [...this.pile] : o ? [o] : [];
+    if (!objs.length) return;
+    if (objs.length === 1 && G.s.refused[o.item.uid] === G.s.day) { this.hooks.toast(`${this.L.owner}: "I told ya, that one's not for sale today."`); return; }
+    this.hooks.openHaggle(objs.map(x => x.item), () => {
+      for (const x of objs) {
+        const p = x.body.position;
+        this.poof(new THREE.Vector3(p.x, p.y, p.z));
+        this.removeObj(x);
+      }
     });
   }
 
@@ -563,6 +596,6 @@ export class Interior {
 
   dispose() {
     this.scene?.traverse(m => { if (m.geometry) m.geometry.dispose(); });
-    this.scene = null; this.world = null; this.objs = []; this.held = null; this.particles = [];
+    this.scene = null; this.world = null; this.objs = []; this.held = null; this.particles = []; this.pile = [];
   }
 }

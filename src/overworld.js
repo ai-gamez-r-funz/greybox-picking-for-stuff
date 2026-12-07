@@ -162,7 +162,7 @@ export class Overworld {
     this.colliders.push(this.ownShopCollider);
     this.interactables.push({ x: ox, z: oz - 8.5, r: 3.5,
       text: () => G.s.shop ? 'Enter your shop' : 'Look at the For Sale sign',
-      act: () => this.hooks.openPanel('ownshop') });
+      act: () => G.s.shop ? this.hooks.enterShop() : this.hooks.openPanel('ownshop') });
 
     // some street dressing
     for (let x = -95; x <= 95; x += 19) {
@@ -544,6 +544,11 @@ export class Overworld {
     }
     const n = this.nearest();
     if (n) n.act();
+  }
+  placeAtShopDoor() {
+    const [ox, oz] = TOWN.ownShop;
+    this.player.x = ox; this.player.z = oz - 9.5; this.player.yaw = 0; this.player.pitch = 0;
+    this.inCar = false;
   }
   // where to put player when leaving a building
   returnFrom(bId) {
