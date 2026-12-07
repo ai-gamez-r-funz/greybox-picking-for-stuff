@@ -8,7 +8,6 @@ import { TOWN } from './data.js';
 import * as UI from './ui.js';
 import * as ST from './state.js';
 import { initUI, toast, updateHUD, setPrompt, setInfo, setRegion, showPanel, closePanel, isOpen, panelKind } from './ui.js';
-import './style.css';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
