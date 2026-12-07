@@ -1,11 +1,13 @@
 // HTML overlay: HUD, toasts, and all menu panels.
 import {
   FIND_BY_ID, FINDS, SHOPS, SHOP_BY_ID, LOCATIONS, LOCATION_BY_ID, BUILDING_BY_ID, CATEGORIES, RARITY, CONDITIONS,
-  SKILLS, SKILL_MAX, UPGRADES, HANGOUT_PICKERS, OWN_SHOP, GARAGE_CAP, MILESTONES, VEHICLES, TOWN,
+  SKILLS, SKILL_MAX, UPGRADES, HANGOUT_PICKERS, OWN_SHOP, GARAGE_CAP, MILESTONES, VEHICLES, TOWN, RESTORE_JOBS, PURIST_CATS,
 } from './data.js';
 import {
   G, fmt, clamp, save, events, skill, vehicle, cargoCap, cargoUsed, garageUsed, xpForLevel, relLevelName, getRel,
-  addRel, estimate, askingPrice, acceptChance, canCarry, buyItem, shopOffer, sellToShop, haggleShop, sleep, ensureDemand,
+  addRel, estimate, askingPrice, acceptChance, canCarry, buyItem, buyBundle, bundleAsk, bundleDiscount, locOf, personaOf, isAttached,
+  tellFor, getMem, setMem, wantedBy, requestLabel, requestPrice, requestMatches, fulfillRequest, refreshRequests,
+  benchSlots, restoreCost, restoreChance, restorePreview, canRestore, startRestore, shopOffer, sellToShop, haggleShop, sleep, ensureDemand,
   buyUpgrade, buyOwnShop, shopPrice, sellChance, spendSkill, unlockLocation, milestone, checkMilestones, netWorth, resetSave,
   liftLimit,
 } from './state.js';
@@ -77,7 +79,12 @@ export function setInfo(info) {
       <tr><td>Condition</td><td>${info.cond}</td></tr>
       <tr><td>Asking</td><td><b class="ask">${info.ask}</b></td></tr>
       <tr><td>Weight / size</td><td>${info.mass}kg / ${info.size}u</td></tr>
-    </table>`;
+    </table>
+    ${info.attached ? '<div class="bad">Owner is sentimental about this one</div>' : ''}
+    ${info.tell ? `<div class="npc">${info.tell}</div>` : ''}
+    ${info.wanted ? `<div class="wanted">★ WANTED: ${info.wanted}</div>` : ''}
+    ${info.inPile ? '<div class="good">In your pile</div>' : ''}
+    ${info.pile ? `<div class="dim">${info.pile}</div>` : ''}`;
 }
 
 export function goalHint() {
@@ -101,6 +108,7 @@ export function goalHint() {
 export const isOpen = () => !!current;
 export const panelKind = () => current?.kind;
 export function closePanel() {
+  if (current?.kind === 'customer') current.arg.c.serving = false;
   current = null;
   $('#panel').style.display = 'none';
   $('#panel').innerHTML = '';
@@ -130,7 +138,7 @@ const rerender = () => current && render();
 function itemRow(it, extra) {
   const f = FIND_BY_ID[it.findId];
   return h('div', { class: 'row' },
-    h('div', { class: 'grow' }, h('b', {}, f.name), ' ', chip(f.cat), h('span', { class: 'dim' }, ` ${CONDITIONS[it.cond].name} · ${f.size}u · paid ${fmt(it.paid)}`)),
+    h('div', { class: 'grow' }, h('b', {}, f.name), ' ', chip(f.cat), h('span', { class: 'dim' }, ` ${CONDITIONS[it.cond].name}${it.restored ? ' (restored)' : ''} · ${f.size}u · paid ${fmt(it.paid)}`)),
     extra);
 }
 
@@ -150,7 +158,9 @@ PANELS.shop = (id) => {
     const offer = shopOffer(id, it);
     if (!offer) return itemRow(it, h('span', { class: 'dim' }, 'not interested'));
     const profit = offer - it.paid;
+    const w = wantedBy(it);
     return itemRow(it, [
+      w ? h('span', { class: 'wanted', title: `${w.who} pays ${fmt(requestPrice(w, it))} at the wanted board` }, '★ ') : null,
       h('span', { class: 'dim' }, where === 'garage' ? '(garage) ' : ''),
       h('span', { class: profit >= 0 ? 'good' : 'bad' }, `${fmt(offer)} `),
       btn('Haggle', () => {
@@ -188,6 +198,9 @@ PANELS.home = () => {
           h('h3', {}, 'You'),
           btn(`Skills${s.skillPoints ? ` (${s.skillPoints} pts!)` : ''}`, () => showPanel('skills')),
           btn('Journal', () => showPanel('journal')),
+          h('h3', {}, `Workbench ${s.workshop.length}/${benchSlots()}`),
+          ...s.workshop.map(j => h('div', { class: 'row' }, h('div', { class: 'grow' }, `${FIND_BY_ID[j.item.findId].name}: ${RESTORE_JOBS[j.job].name}`), h('span', { class: 'dim' }, `${j.daysLeft} day${j.daysLeft > 1 ? 's' : ''} left`))),
+          btn('Open the workbench', () => showPanel('workshop'), { cls: 'primary' }),
         ),
         h('div', {},
           h('h3', {}, `Garage storage ${garageUsed()}/${GARAGE_CAP}`),
@@ -285,59 +298,95 @@ PANELS.owner = (locId) => {
 };
 
 // Haggle: opened from an interior when you press B on a find.
-PANELS.haggle = ({ item, onBought }) => {
-  const st = current.state ||= { ask: askingPrice(item), patience: 3, offer: null, msg: null, done: false };
-  const f = FIND_BY_ID[item.findId];
-  const L = LOCATION_BY_ID[BUILDING_BY_ID[item.bId].loc];
-  const e = estimate(item);
-  if (st.offer == null) st.offer = Math.round(st.ask * 0.75 / 5) * 5;
-  const carryErr = canCarry(item);
+// Haggle: opened from an interior when you press B on a find (or on a bundle pile).
+PANELS.haggle = ({ items, onBought }) => {
+  const locId = locOf(items[0]);
+  const L = LOCATION_BY_ID[locId], P = personaOf(locId);
+  const n = items.length, bundle = n > 1;
+  const mem = getMem(items);
+  const fullAsk = bundle ? bundleAsk(items) : askingPrice(items[0]);
+  const st = current.state ||= {
+    ask: mem ? mem.ask : fullAsk, patience: mem ? mem.patience : P.patience, offer: null, done: !!(mem && mem.patience <= 0), bluffed: !!mem?.bluffed,
+    msg: mem && mem.patience <= 0 ? `"I said not today."` : mem ? `"Back again? Still ${fmt(mem.ask)}, like I said."` : bundle ? `"The whole lot? I'd do ${fmt(fullAsk)} for all ${n}."` : tellFor(items[0]),
+  };
+  if (st.offer == null) st.offer = Math.max(5, Math.round(st.ask * 0.75 / 5) * 5);
+  const ests = items.map(estimate);
+  const estLo = ests.reduce((t, e) => t + e.lo, 0), estHi = ests.reduce((t, e) => t + e.hi, 0);
+  const carryErr = canCarry(items);
+  const remember = () => setMem(items, st.ask, st.patience, st.bluffed);
   const content = [
-    h('p', {}, h('b', {}, f.name), ' ', chip(f.cat), ` · est. ${fmt(e.lo)} - ${fmt(e.hi)} · condition ${e.showCond ? CONDITIONS[item.cond].name : '?'}`),
-    h('p', {}, `${L.owner} wants `, h('b', { class: 'ask' }, fmt(st.ask)), '. Patience: ', '●'.repeat(st.patience) + '○'.repeat(3 - st.patience)),
+    h('p', { class: 'dim' }, `${L.owner} · ${P.name}: ${P.desc}`),
+    bundle
+      ? h('div', {}, ...items.map((it, i) => { const f = FIND_BY_ID[it.findId]; return h('div', { class: 'row' }, h('div', { class: 'grow' }, h('b', {}, f.name), ' ', chip(f.cat), wantedBy(it) ? h('span', { class: 'good' }, ' wanted!') : null), h('span', { class: 'dim' }, `est ${fmt(ests[i].lo)}-${fmt(ests[i].hi)} · ask ${fmt(askingPrice(it))}`)); }),
+        h('p', {}, `Bundle: ${n} items, est. total ${fmt(estLo)} - ${fmt(estHi)} · separately they'd ask ${fmt(items.reduce((t, it) => t + askingPrice(it), 0))} (bundle discount ${Math.round(bundleDiscount(locId, n) * 100)}%)`))
+      : h('p', {}, h('b', {}, FIND_BY_ID[items[0].findId].name), ' ', chip(FIND_BY_ID[items[0].findId].cat),
+        ` · est. ${fmt(estLo)} - ${fmt(estHi)} · condition ${ests[0].showCond ? CONDITIONS[items[0].cond].name : '?'}`,
+        isAttached(items[0]) ? h('span', { class: 'bad' }, ' · sentimental value') : null),
+    h('p', {}, `${L.owner} wants `, h('b', { class: 'ask' }, fmt(st.ask)), '. Patience: ', '●'.repeat(Math.max(0, st.patience)) + '○'.repeat(Math.max(0, P.patience - st.patience))),
   ];
   if (st.msg) content.push(h('p', { class: 'npc' }, st.msg));
-  if (st.done) { content.push(btn('Back to picking', closePanel, { cls: 'primary' })); return { title: 'Make an offer', content }; }
+  if (st.done) { content.push(btn('Back to picking', closePanel, { cls: 'primary' })); return { title: bundle ? `Bundle offer (${n} items)` : 'Make an offer', content }; }
   if (carryErr) content.push(h('p', { class: 'bad' }, carryErr));
   const val = h('b', {}, fmt(st.offer));
   const chance = h('span', { class: 'dim' });
-  const upd = () => { val.textContent = fmt(st.offer); const c = acceptChance(item, st.offer, st.ask); chance.textContent = ` (gut feeling: ${c > 0.85 ? 'sure thing' : c > 0.55 ? 'likely' : c > 0.25 ? 'maybe' : c > 0 ? 'long shot' : 'no way'})`; };
+  const upd = () => { val.textContent = fmt(st.offer); const c = acceptChance(locId, st.offer, st.ask, n); chance.textContent = ` (gut feeling: ${c > 0.85 ? 'sure thing' : c > 0.55 ? 'likely' : c > 0.25 ? 'maybe' : c > 0 ? 'long shot' : 'no way'})`; };
   const slider = h('input', { type: 'range', min: Math.max(5, Math.round(st.ask * 0.3)), max: st.ask, step: 5, value: st.offer,
     oninput: e => { st.offer = +e.target.value; upd(); } });
   upd();
   const buy = (price) => {
     if (carryErr) return;
     if (G.s.money < price) { st.msg = `"You don't have that kind of cash, friend."`; rerender(); return; }
-    buyItem(item, price);
+    buyBundle(items, price);
     st.done = true;
-    st.msg = `"${['Pleasure doing business.', 'Deal. Take good care of it.', 'Sold! Don\'t tell my wife what I let it go for.'][Math.floor(Math.random() * 3)]}" - bought for ${fmt(price)}.`;
+    st.msg = `"${['Pleasure doing business.', 'Deal. Take good care of it.', 'Sold! Don\'t tell my wife what I let it go for.'][Math.floor(Math.random() * 3)]}" - bought ${bundle ? `all ${n}` : ''} for ${fmt(price)}.`;
     onBought();
     rerender();
   };
+  const refuse = () => {
+    for (const it of items) if (!bundle) G.s.refused[it.uid] = G.s.day;
+    save();
+    st.msg = bundle ? `"Forget it. I'm not haggling over that pile anymore today." (Try them one at a time.)` : `"Forget it. That one's not for sale today."`;
+    st.done = true;
+  };
+  const lose = (amount = 1) => { st.patience -= amount; if (st.patience <= 0) refuse(); remember(); };
   content.push(
     h('div', { class: 'slider' }, 'Your offer: ', val, chance, slider),
     h('div', {},
       btn('Make offer', () => {
         if (st.offer >= st.ask) return buy(st.ask);
-        if (Math.random() < acceptChance(item, st.offer, st.ask)) return buy(st.offer);
-        st.patience--;
-        if (st.offer < st.ask * 0.5) addRel(L.id, -1);
-        if (st.patience <= 0) {
-          G.s.refused[item.uid] = G.s.day; save();
-          st.msg = `"Forget it. That one's not for sale today."`; st.done = true;
-        } else {
-          const counter = Math.max(st.offer + 5, Math.round((st.offer + st.ask) / 2 / 5) * 5);
-          st.ask = counter;
-          st.msg = `"No way. I could maybe do ${fmt(counter)}."`;
-          st.offer = Math.min(st.offer, counter);
+        if (Math.random() < acceptChance(locId, st.offer, st.ask, n)) return buy(st.offer);
+        const lowball = st.offer < st.ask * 0.5;
+        if (lowball) addRel(locId, -1);
+        lose(P.firm && st.offer < st.ask * 0.7 ? 2 : 1);
+        if (!st.done) {
+          const counter = Math.max(st.offer + 5, Math.round((st.ask - (st.ask - st.offer) * P.move) / 5) * 5);
+          st.ask = Math.min(st.ask, counter);
+          st.msg = lowball ? `"Now you're just insulting me. ${fmt(st.ask)}, take it or leave it."` : `"No way. I could maybe do ${fmt(st.ask)}."`;
+          st.offer = Math.min(st.offer, st.ask);
+          remember();
         }
         rerender();
       }, { cls: 'primary', disabled: !!carryErr }),
       btn(`Pay ${fmt(st.ask)}`, () => buy(st.ask), { disabled: !!carryErr }),
-      btn('Walk away', closePanel)),
+      btn('Walk away (bluff)', () => {
+        // The classic: head for the door and see if they call you back.
+        if (!st.bluffed && Math.random() < P.bluff * (0.6 + st.offer / st.ask * 0.4)) {
+          st.bluffed = true;
+          st.ask = Math.max(st.offer, Math.round((st.offer + (st.ask - st.offer) * 0.35) / 5) * 5);
+          st.offer = st.ask;
+          st.msg = `"Hold on, hold on! ...Fine. ${fmt(st.ask)}, final offer."`;
+          remember();
+        } else {
+          st.bluffed = true;
+          lose();
+          if (!st.done) { st.msg = `"Suit yourself." (${L.owner} will remember ${fmt(st.ask)} if you come back today.)`; st.done = true; }
+        }
+        rerender();
+      }, { disabled: !!carryErr || st.bluffed, title: 'They might call you back with a better price... or let you walk.' }),
+      btn('Leave it', () => { remember(); closePanel(); })),
     h('p', { class: 'dim' }, `Cash: ${fmt(G.s.money)} · Cargo ${cargoUsed()}/${cargoCap()}`),
   );
-  return { title: 'Make an offer', content };
+  return { title: bundle ? `Bundle offer (${n} items)` : 'Make an offer', content };
 };
 
 PANELS.hangout = () => {
@@ -387,7 +436,11 @@ PANELS.hangout = () => {
       h('p', { class: 'npc' }, '"Back in my day we picked with a mule and a flashlight. You kids have it easy."'),
       tipBtn("Pete's tip: Vandermeer's warehouse", 3000, 10, 'warehouse', 'Old Pete'));
   }
-  return { title: "Pickers' Hangout Diner", content: [h('p', {}, 'Coffee\'s burnt, pie\'s great, and every picker in the county comes through here.'), h('div', { class: 'cards' }, cards)], wide: true };
+  return { title: "Pickers' Hangout Diner", content: [
+    h('p', {}, 'Coffee\'s burnt, pie\'s great, and every picker in the county comes through here.'),
+    h('div', { class: 'row' }, h('div', { class: 'grow' }, h('b', {}, 'Collectors\' wanted board'), h('div', { class: 'dim' }, s.requests.map(r => `${requestLabel(r)} (x${r.mult})`).join(' · '))),
+      btn(`View board (${s.requests.length})`, () => showPanel('requests'), { cls: 'primary' })),
+    h('div', { class: 'cards' }, cards)], wide: true };
 };
 
 PANELS.ownshop = () => {
@@ -413,6 +466,7 @@ PANELS.ownshop = () => {
     title: 'Your Picks Emporium',
     wide: true,
     content: [
+      h('p', { class: 'dim' }, 'Customers browse your floor live while you\'re in the shop and bring offers to the counter; the overnight sim still runs while you\'re out picking.'),
       h('p', {}, `Reputation ${sh.rep.toFixed(1)}/10 · ${sh.sales} sales · lifetime revenue ${fmt(sh.revenue)} · ~${3 + Math.floor(sh.rep)} customers/day`),
       h('div', { class: 'slider' }, `Price markup: ${sh.markup.toFixed(2)}x true value (each display item sells ~${Math.round(chance * 100)}% per customer visit)`,
         h('input', { type: 'range', min: 1.0, max: 2.2, step: 0.05, value: sh.markup, onchange: e => { sh.markup = +e.target.value; save(); rerender(); } })),
@@ -522,6 +576,89 @@ PANELS.journal = () => {
   };
 };
 
+PANELS.requests = () => {
+  const s = G.s;
+  const owned = [...s.cargo, ...s.garage, ...(s.shop ? s.shop.storage : [])];
+  return {
+    title: "Collectors' Wanted Board",
+    content: [
+      h('p', {}, 'Collectors pin up what they\'re hunting for and pay well over shop prices. New requests appear as days pass; they ask for things from places you can reach. Look for ★ WANTED when you inspect a find.'),
+      s.requests.length ? null : h('p', { class: 'dim' }, 'The board is empty. Check back tomorrow.'),
+      ...s.requests.map(r => {
+        const matches = owned.filter(it => requestMatches(r, it));
+        return h('div', { class: 'card', style: 'margin-bottom:10px' },
+          h('div', { class: 'row' }, h('div', { class: 'grow' }, h('b', {}, r.who), ' wants ', h('b', { class: 'wanted' }, requestLabel(r)),
+            r.cat ? ' ' : null, r.cat ? chip(r.cat) : r.findId ? chip(FIND_BY_ID[r.findId].cat) : null),
+            h('span', { class: 'dim' }, `pays ${r.mult}x value · ${r.expires - s.day + 1} day${r.expires - s.day ? 's' : ''} left`)),
+          matches.length ? matches.map(it => itemRow(it, [h('span', { class: 'good' }, fmt(requestPrice(r, it)) + ' '),
+            btn('Deliver', () => {
+              if (s.shop && s.shop.storage.includes(it)) { s.shop.storage.splice(s.shop.storage.indexOf(it), 1); s.garage.push(it); }
+              fulfillRequest(r.id, it.uid);
+            }, { cls: 'primary' })]))
+            : h('p', { class: 'dim' }, 'You don\'t have anything that fits.'));
+      }),
+    ],
+  };
+};
+
+PANELS.workshop = () => {
+  const s = G.s;
+  const items = [...s.cargo, ...s.garage];
+  const busy = s.workshop.length >= benchSlots();
+  return {
+    title: 'Home Workbench', wide: true,
+    content: [
+      h('p', {}, `Restore finds to raise their condition (and value). Jobs finish overnight when you sleep. The cost is added to what you paid, so profits stay honest. Restoration skill: ${skill('restore')} (K to train).`),
+      h('p', { class: 'dim' }, `${RESTORE_JOBS.clean.name}: +1 condition, ${Math.round(restoreChance('clean') * 100)}% success, never makes it worse. ${RESTORE_JOBS.full.name}: +2 condition, ${Math.round(restoreChance('full') * 100)}% success, can botch. Collectors of ${PURIST_CATS.map(catName).join(' and ')} prefer original paint, so a full resto takes 20% off those.`),
+      h('h3', {}, `On the bench ${s.workshop.length}/${benchSlots()}`),
+      s.workshop.length ? s.workshop.map(j => itemRow(j.item, h('span', { class: 'dim' }, `${RESTORE_JOBS[j.job].name} · ${j.daysLeft} day(s)`))) : h('p', { class: 'dim' }, 'Bench is free.'),
+      benchSlots() < 2 ? h('p', { class: 'dim' }, "Bud's sells a second workbench.") : null,
+      h('h3', {}, 'Your finds'),
+      items.length ? null : h('p', { class: 'dim' }, 'Nothing to work on.'),
+      ...items.map(it => itemRow(it, Object.keys(RESTORE_JOBS).map(job => {
+        const err = canRestore(it, job);
+        const pv = restorePreview(it, job);
+        return btn(`${job === 'clean' ? 'Clean' : 'Full resto'} ${fmt(restoreCost(it, job))} → ${CONDITIONS[pv.to].name} ~${fmt(pv.value)}${pv.purist ? ' (purist)' : ''}`,
+          () => startRestore(it.uid, job), { disabled: !!err || busy, title: err || `${RESTORE_JOBS[job].days} day(s)` });
+      }))),
+    ],
+  };
+};
+
+// A customer at your counter: reverse haggling.
+PANELS.customer = ({ c, floor }) => {
+  const st = current.state ||= { counter: Math.round(c.list / 5) * 5, msg: null, countered: false };
+  const f = FIND_BY_ID[c.item.findId];
+  const finish = () => { c.serving = false; closePanel(); };
+  const val = h('b', {}, fmt(st.counter));
+  const content = [
+    h('p', {}, 'A customer sets the ', h('b', {}, f.name), ' on the counter. ', chip(f.cat)),
+    h('p', {}, `Your tag says ${fmt(c.list)} (you paid ${fmt(c.item.paid)}). They offer `, h('b', { class: 'ask' }, fmt(c.offer)), '.'),
+  ];
+  if (st.msg) content.push(h('p', { class: 'npc' }, st.msg));
+  if (st.final) {
+    content.push(btn(`Accept ${fmt(st.final)}`, () => { floor.sell(c, st.final); closePanel(); }, { cls: 'primary' }),
+      btn('No sale', () => { floor.leave(c, 'Your loss.'); finish(); }));
+    return { title: 'Customer at the counter', content };
+  }
+  content.push(
+    btn(`Accept ${fmt(c.offer)}`, () => { floor.sell(c, c.offer); closePanel(); }, { cls: 'primary' }),
+    h('div', { class: 'slider' }, 'Counter-offer: ', val,
+      h('input', { type: 'range', min: c.offer + 5, max: Math.round(c.list * 1.25 / 5) * 5, step: 5, value: st.counter, oninput: e => { st.counter = +e.target.value; val.textContent = fmt(st.counter); } })),
+    btn('Counter', () => {
+      if (st.counter <= c.max) { floor.sell(c, st.counter); st.msg = null; closePanel(); return; }
+      if (Math.random() < 0.55) {
+        st.final = Math.max(c.offer, Math.round(c.max * 0.98 / 5) * 5);
+        st.msg = `"Too rich for me. I could stretch to ${fmt(st.final)}."`;
+      } else { floor.leave(c, 'Nah.'); st.msg = null; toast('The customer shrugged and walked out.'); finish(); return; }
+      rerender();
+    }),
+    btn('Decline', () => { floor.leave(c, 'Oh well.'); finish(); }),
+    h('p', { class: 'dim' }, 'Customers will usually pay a bit more than they open with - but push too hard and they walk.'),
+  );
+  return { title: 'Customer at the counter', content };
+};
+
 PANELS.help = () => ({
   title: 'How to pick',
   content: [h('div', { html: HELP_HTML }), btn('Got it', closePanel, { cls: 'primary' })],
@@ -534,10 +671,12 @@ export const HELP_HTML = `
 <tr><td>E</td><td>Interact · enter/exit vehicle · pick up / drop</td></tr>
 <tr><td>Left click</td><td>Throw held item · shove things</td></tr>
 <tr><td>B</td><td>Make an offer on the find you're looking at</td></tr>
+<tr><td>T</td><td>Add a find to your pile, then B to offer on the whole bundle</td></tr>
 <tr><td>F</td><td>Flashlight (indoors)</td></tr>
 <tr><td>Shift / Space</td><td>Sprint / jump · boost / handbrake when driving</td></tr>
 <tr><td>M · I · K · J</td><td>Map (fast travel) · Inventory · Skills · Journal</td></tr>
 <tr><td>H · Esc</td><td>This help · close menus</td></tr>
 </table>
 <p><b>Sparkles</b> mark finds within your Picker's Eye range - even through piles. Look at a find to see its estimated value: your Appraisal skill narrows the range. Owners' asking prices vary - sometimes a steal, sometimes a rip-off.</p>
-<p>Each town shop buys certain categories. Check the rumor at the Hangout for today's hot demand.</p>`;
+<p>Each town shop buys certain categories. Check the rumor at the Hangout for today's hot demand, and the <b>wanted board</b> there for collectors paying a premium.</p>
+<p>Owners have personalities: listen to their tells, pile up bundles (T), and try walking away. At home, the <b>workbench</b> restores finds. Once you own a shop, walk in and serve customers at the counter.</p>`;

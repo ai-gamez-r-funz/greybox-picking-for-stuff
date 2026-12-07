@@ -3,6 +3,8 @@ import { G, load, save, ensureDemand, checkMilestones } from './state.js';
 import { BUILDING_BY_ID, LOCATION_BY_ID } from './data.js';
 import { Overworld } from './overworld.js';
 import { Interior } from './interior.js';
+import { ShopFloor } from './shopfloor.js';
+import { TOWN } from './data.js';
 import * as UI from './ui.js';
 import * as ST from './state.js';
 import { initUI, toast, updateHUD, setPrompt, setInfo, setRegion, showPanel, closePanel, isOpen, panelKind } from './ui.js';
@@ -22,15 +24,17 @@ addEventListener('resize', () => {
 
 const hadSave = load();
 ensureDemand();
+if (!G.s.requests.length) ST.refreshRequests();
 
 const game = {
   mode: 'world',
   building: null,
-  onStateChange: () => overworld.refresh(),
+  onStateChange: () => { overworld.refresh(); if (game.mode === 'shop') shopFloor.refresh(); },
   onPanelOpen: () => { if (document.pointerLockElement) document.exitPointerLock(); },
   onPanelClose: () => {},
   playerPos: () => game.mode === 'world'
     ? { x: overworld.focusX ?? overworld.player.x, z: overworld.focusZ ?? overworld.player.z }
+    : game.mode === 'shop' ? { x: TOWN.ownShop[0], z: TOWN.ownShop[1] }
     : (() => { const p = LOCATION_BY_ID[BUILDING_BY_ID[game.building].loc].pos; return { x: p[0], z: p[1] }; })(),
   fastTravel: where => fade(() => overworld.teleport(where)),
 };
@@ -52,8 +56,18 @@ const overworld = new Overworld(camera, {
     const B = BUILDING_BY_ID[bId], L = LOCATION_BY_ID[B.loc];
     toast(`${L.owner}: "Have a look around the ${B.name}. Holler if something catches your eye." (B to make an offer)`);
   }),
+  enterShop: () => fade(() => {
+    game.mode = 'shop';
+    shopFloor.enter();
+    toast(G.s.shop.manager ? 'Your manager waves from behind the counter.' : 'Customers will drift in and bring offers to the counter - go serve them!');
+  }),
   toast,
   bump: () => {},
+});
+const shopFloor = new ShopFloor(camera, {
+  exit: () => fade(() => { shopFloor.dispose(); overworld.placeAtShopDoor(); game.mode = 'world'; }),
+  openPanel: (k, a) => showPanel(k, a),
+  toast,
 });
 const interior = new Interior(camera, {
   exit: () => fade(() => {
@@ -62,11 +76,11 @@ const interior = new Interior(camera, {
     game.mode = 'world'; game.building = null;
     setInfo(null);
   }),
-  openHaggle: (item, onBought) => showPanel('haggle', { item, onBought }),
+  openHaggle: (items, onBought) => showPanel('haggle', { items, onBought }),
   toast,
   info: setInfo,
 });
-game.overworld = overworld; game.interior = interior;
+game.overworld = overworld; game.interior = interior; game.shopFloor = shopFloor;
 initUI(game);
 checkMilestones();
 
@@ -85,9 +99,10 @@ addEventListener('keydown', e => {
   input.keys.add(e.code); input.pressed.add(e.code);
   const world = game.mode === 'world';
   switch (e.code) {
-    case 'KeyE': world ? overworld.interact() : interior.interact(); break;
-    case 'KeyB': if (!world) interior.offer(); break;
-    case 'KeyF': if (!world) interior.toggleFlash(); break;
+    case 'KeyE': (world ? overworld : game.mode === 'shop' ? shopFloor : interior).interact(); break;
+    case 'KeyB': if (game.mode === 'interior') interior.offer(); break;
+    case 'KeyT': if (game.mode === 'interior') interior.togglePile(); break;
+    case 'KeyF': if (game.mode === 'interior') interior.toggleFlash(); break;
     case 'KeyM': showPanel('map'); break;
     case 'KeyI': case 'Tab': showPanel('inventory'); break;
     case 'KeyK': showPanel('skills'); break;
@@ -126,6 +141,11 @@ function frame(t) {
     setRegion(overworld.region);
     setPrompt(isOpen() ? '' : overworld.prompt());
     renderer.render(overworld.scene, camera);
+  } else if (game.mode === 'shop') {
+    shopFloor.update(dt, inp);
+    setRegion('Your Picks Emporium');
+    setPrompt(isOpen() ? '' : shopFloor.prompt());
+    renderer.render(shopFloor.scene, camera);
   } else {
     interior.update(dt, inp);
     const B = BUILDING_BY_ID[game.building];
