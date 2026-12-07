@@ -16,6 +16,17 @@ npm run dev
 
 Then open the URL Vite prints. `npm run build` makes a static build in `dist/`.
 
+### GitHub Pages / no build step
+
+The repo root also runs as plain static files, so GitHub Pages ("deploy from branch", root folder) works as-is.
+`index.html` uses an import map that points `three` and `cannon-es` at copies in `vendor/`, and all paths are
+relative, so it works under a `/<repo>/` subpath. If you bump `three` or `cannon-es` in `package.json`, re-copy
+the files into `vendor/`:
+
+```bash
+cp node_modules/three/build/three.module.js node_modules/three/build/three.core.js vendor/three/ && cp node_modules/cannon-es/dist/cannon-es.js vendor/cannon-es/
+```
+
 ## Controls
 
 | Key | Action |
