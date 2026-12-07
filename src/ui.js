@@ -509,7 +509,7 @@ PANELS.journal = () => {
           h('div', {}, `Bought ${s.stats.bought} (${fmt(s.stats.spent)}) · Sold ${s.stats.sold} (${fmt(s.stats.earned)})`),
           h('div', {}, `Best flip: ${s.stats.bestSale || '-'}`),
           h('div', {}, 'Relationships: ', ...LOCATIONS.filter(L => s.unlockedLocs.includes(L.id)).map(L => `${L.owner} ${Math.floor(getRel(L.id))} · `)),
-          h('div', { style: 'margin-top:12px' }, btn('Reset save (start over)', () => { if (confirm('Erase all progress?')) { resetSave(); location.reload(); } }, { cls: 'danger' }))),
+          h('div', { style: 'margin-top:12px' }, btn(current.armed ? 'Really erase everything? Click again' : 'Reset save (start over)', () => { if (current.armed) { resetSave(); location.reload(); } else { current.armed = true; rerender(); } }, { cls: 'danger' }))),
         h('div', {},
           h('h3', {}, `Catalog ${got}/${total} bought · ${seen}/${total} seen`),
           ...Object.keys(CATEGORIES).map(c => h('div', { class: 'catgrp' }, chip(c), ' ',

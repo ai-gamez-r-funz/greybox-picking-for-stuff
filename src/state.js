@@ -73,7 +73,7 @@ export function load() {
     return true;
   } catch (e) { return false; }
 }
-export function resetSave() { localStorage.removeItem(SAVE_KEY); G.s = newState(); ensureDemand(); }
+export function resetSave() { try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* ignore */ } G.s = newState(); ensureDemand(); }
 
 // ---------- Derived stats ----------
 export const skill = k => G.s.skills[k] + (k === 'appraise' && G.s.upgrades.lens ? 1 : 0);

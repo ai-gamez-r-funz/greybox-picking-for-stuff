@@ -99,7 +99,7 @@ addEventListener('keydown', e => {
 });
 addEventListener('keyup', e => input.keys.delete(e.code));
 addEventListener('blur', () => input.keys.clear());
-canvas.addEventListener('click', () => { if (!isOpen() && !document.pointerLockElement) canvas.requestPointerLock?.(); });
+canvas.addEventListener('click', () => { if (!isOpen() && !document.pointerLockElement) try { canvas.requestPointerLock?.()?.catch?.(() => {}); } catch (e) { /* use right-drag fallback */ } });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('mousedown', e => {
   if (isOpen()) return;
