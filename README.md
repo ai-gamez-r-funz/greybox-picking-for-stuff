@@ -40,7 +40,9 @@ cp node_modules/three/build/three.module.js node_modules/three/build/three.core.
 | T | Add / remove a find from your bundle pile |
 | F | Flashlight (indoors) |
 | Shift / Space | Sprint / jump; boost / handbrake when driving |
-| M / I / K / J / H | Map (fast travel) / Inventory / Skills / Journal / Help |
+| M | County map: fast travel, click a place to track it |
+| N | Missions & waypoints: suggested things to do, track any place |
+| I / K / J / O / H | Inventory / Skills / Journal / Settings / Help |
 | F9 | Dev cheat: +$5,000 and +1 level (for testing progression) |
 
 ## The loop
@@ -114,6 +116,24 @@ Both are played with your own collection (the categories you've bought most), an
   (Chrome Hubcap → ... → Gas Pump Globe). When you're done, keep one piece and haggle Marge for it.
 - First game of each is free every day; two more cost $40 each.
 
+### Getting around
+- **Minimap** (bottom right, while outdoors): north-up, zooms out when you drive. Shows roads, shops (outlined
+  in gold when they buy something you're carrying), locations, diners, today's yard sales and your target.
+- **Compass pointer** (top centre) plus a tall yellow beacon in the world point at whatever you're tracking.
+- **Missions (N)**: suggested next steps with a Track button each: your next goal, where to sell each load of
+  cargo (best price today), wanted-board deliveries, gossip tips you heard at the diner or bar, new locations,
+  yard sales and finished restorations. Or track any place directly from the list or the map.
+- **Shop tags**: shops in town float a "Buys 3 of yours · ~$420" tag (orange if it's today's hot shop), and
+  each shop has a one-click **Sell everything they want** button with the total.
+- **Finds-left counter** in barns, and finds you've already spotted keep a dim marker after you walk away.
+- **End-of-day summary** when you sleep: net cash, sold/bought, best flip, distance, new catalog finds, detours.
+- **Settings (O)**: look sensitivity, invert Y, minimap size/off, spotted-find markers, finds counter, touch controls on/off.
+- **Touch controls** (on by default, for phones, tablets and accessibility): left stick to move/drive, drag
+  anywhere to look, Use/Offer/Pile/Throw/Jump/Run/Light buttons and a menu row. Hide them with the **Hide ✕**
+  button (or in Settings) for a clearer screen on PC; the 🎮 button brings them back. Keyboard and mouse always work.
+- With nothing tracked, the pointer follows your next goal (toggle in the Missions panel). Arriving at a
+  tracked place clears it.
+
 ## Progression (early to endgame)
 
 - **Levels / skills**: XP comes from profit, new catalog discoveries, purchases and milestones. Each level gives
@@ -139,5 +159,7 @@ Progress saves to localStorage automatically. Reset it from the Journal (J).
 - `src/shopfloor.js`: the walkable own-shop floor: pedestals, customer AI, counter sales.
 - `src/encounters.js`: diners, the bar, police stops, yard sales and the hangout, as pick-and-haggle physics rooms.
 - `src/minigames.js`: the hangout's match-3 and merge games.
+- `src/nav.js`: destinations, suggested missions, the tracked waypoint, minimap and compass pointer.
+- `src/touch.js` / `src/settings.js`: on-screen touch controls and player settings (stored separately from the save).
 - `src/ui.js`: the HUD and all menu panels (shops, haggle/bundles, the generic deal screen, wanted board, workbench, customer counter, dealer, own shop, map, journal).
 - `src/meshes.js`: greybox mesh, label and sign helpers.

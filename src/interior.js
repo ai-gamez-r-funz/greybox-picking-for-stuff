@@ -8,6 +8,7 @@ import {
   sparkleRadius, markSeen, fmt, tellFor, wantedBy, requestLabel, bundleAsk, isAttached,
 } from './state.js';
 import { buildParts, box, mat, catColor, label } from './meshes.js';
+import { SET } from './settings.js';
 
 const GP = 1, GS = 2, GO = 4; // collision groups: player, static, objects
 
@@ -430,7 +431,13 @@ export class Interior {
       if (!o.sparkle) continue;
       const d = o.body.position.distanceTo(pp);
       const on = d < R && this.held !== o;
-      o.sparkle.visible = on;
+      if (on) o.spotted = true;
+      const ghost = !on && o.spotted && this.held !== o && SET.highlightSpotted;
+      o.sparkle.visible = on || ghost;
+      if (ghost) { // remembered find: a steady, dim marker you can see through clutter
+        o.sparkle.position.set(o.body.position.x, o.body.position.y + o.size.y / 2 + 0.25, o.body.position.z);
+        o.sparkle.material.opacity = 0.3; o.sparkle.scale.setScalar(0.35);
+      }
       if (on) {
         o.sparkle.position.set(o.body.position.x, o.body.position.y + o.size.y / 2 + 0.25, o.body.position.z);
         const pulse = 0.5 + 0.5 * Math.sin(t * 4 + o.phase);
@@ -486,6 +493,15 @@ export class Interior {
       inPile: this.pile.includes(o),
       pile: this.pile.length ? `Pile: ${this.pile.length} item${this.pile.length > 1 ? 's' : ''}, bundle ask ${fmt(bundleAsk(this.pile.map(p => p.item)))}` : null,
     };
+  }
+
+  // For the HUD: finds still in this building (crated ones included) and how many you've spotted.
+  findsLeft() {
+    let left = 0, spotted = 0;
+    for (const o of this.objs) {
+      if (o.kind === 'find') { left++; if (o.spotted) spotted++; } else if (o.kind === 'crate' && o.item) left++;
+    }
+    return { left, spotted };
   }
 
   nearDoor() { return this.camera.position.distanceTo(this.doorPos) < 2.6; }
