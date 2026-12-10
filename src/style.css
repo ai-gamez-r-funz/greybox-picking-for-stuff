@@ -66,3 +66,11 @@ ul { margin: 6px 0; padding-left: 20px; }
 .mg-tile small { font-size: 9px; color: #fff; text-shadow: 0 1px 2px #000; line-height: 1.1; max-width: 86px; overflow: hidden; }
 .mg-tile.sel { outline: 3px solid #fff; transform: scale(1.06); }
 .mg-side { min-width: 180px; display: flex; flex-direction: column; gap: 6px; }
+
+/* navigation */
+#nav { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); display: none; align-items: center; gap: 10px; background: rgba(15,15,15,.8); padding: 6px 14px; border-radius: 20px; pointer-events: none; font-size: 14px; white-space: nowrap; }
+#nav .arrow { display: block; flex: none; }
+#minimap { position: fixed; right: 10px; bottom: 40px; width: 200px; height: 200px; pointer-events: none; display: none; }
+.mission { border-left: 4px solid #6bf; }
+.mission .kind { display: inline-block; min-width: 70px; font-size: 11px; text-transform: uppercase; color: #9cf; }
+.tracked { color: #ff8080; font-weight: 700; }

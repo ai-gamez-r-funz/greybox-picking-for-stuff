@@ -280,7 +280,7 @@ export function dinerDef(D) {
   };
 }
 function dinerEffect(D, id) {
-  if (id === 'coffee') { addBuff('coffee', 'Caffeinated', 'eye', 1); addNote(areaGossip(D, D.persona === 'chatty')); }
+  if (id === 'coffee') { addBuff('coffee', 'Caffeinated', 'eye', 1); const best = bestFindIn(D.area); addNote(areaGossip(D, D.persona === 'chatty'), best ? 'loc:' + best.L.id : null); }
   else if (id === 'pie') {
     const locs = D.area.filter(l => G.s.unlockedLocs.includes(l));
     if (!locs.length) { addBuff('pie', 'Sugar rush', 'charm', 1); return; }
@@ -289,7 +289,7 @@ function dinerEffect(D, id) {
   } else if (id === 'special') { addBuff('special_s', 'Stuffed', 'strength', 1); addBuff('special_c', 'Well-fed', 'charm', 1); }
   else if (id === 'paper') {
     G.s.plays[dayKey('paper')] = D.id;
-    addNote(`Classifieds: "YARD SALE TODAY - everything must go!" on the road near ${D.name}.`);
+    addNote(`Classifieds: "YARD SALE TODAY - everything must go!" on the road near ${D.name}.`, 'yard:yp');
   }
 }
 
@@ -332,11 +332,11 @@ export function barDef() {
 function barEffect(id) {
   if (id === 'beer') {
     const r = rumorForDay(G.s.day + 1);
-    addNote(`Over a beer: "Tomorrow ${SHOP_BY_ID[r.shop].name} is paying top dollar for ${CATEGORIES[r.cat].name}."`);
+    addNote(`Over a beer: "Tomorrow ${SHOP_BY_ID[r.shop].name} is paying top dollar for ${CATEGORIES[r.cat].name}."`, 'shop:' + r.shop);
   } else if (id === 'whiskey') {
     addBuff('whiskey', 'Liquid courage', 'charm', 1);
     const best = bestFindIn(G.s.unlockedLocs);
-    if (best) addNote(`Whiskey talk: "Best piece in the county right now? A ${FIND_BY_ID[best.item.findId].name} in the ${best.b.name} at ${best.L.name}."`);
+    if (best) addNote(`Whiskey talk: "Best piece in the county right now? A ${FIND_BY_ID[best.item.findId].name} in the ${best.b.name} at ${best.L.name}."`, 'loc:' + best.L.id);
   } else if (id === 'jukebox') addBuff('jukebox', 'Feeling lucky', 'haggle', 1);
 }
 function mysteryBox(sc) {

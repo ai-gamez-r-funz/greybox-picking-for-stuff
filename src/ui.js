@@ -13,6 +13,7 @@ import {
 } from './state.js';
 import { PERSONAS, DINERS } from './data.js';
 import { registerMinigames } from './minigames.js';
+import { destinations, destById, missions, setWaypoint, currentTarget } from './nav.js';
 
 const $ = s => document.querySelector(s);
 function h(tag, attrs = {}, ...kids) {
@@ -578,6 +579,16 @@ PANELS.map = () => {
   for (const D of DINERS) { const r = game.overworld.roadSpot(D.road, D.t, D.side * 18); const [x, y] = toC(r.x, r.z); ctx.fillStyle = '#c04040'; ctx.fillRect(x - 5, y - 5, 10, 10); }
   for (const y0 of game.overworld.yardSites()) { const [x, y] = toC(y0.x, y0.z); ctx.fillStyle = '#ffd040'; ctx.beginPath(); ctx.moveTo(x, y - 6); ctx.lineTo(x + 6, y + 5); ctx.lineTo(x - 6, y + 5); ctx.fill(); }
   ctx.font = 'bold 13px sans-serif';
+  const tgt = currentTarget();
+  if (tgt) { const [x, y] = toC(tgt.x, tgt.z); ctx.strokeStyle = tgt.explicit ? '#ff4040' : '#ffd040'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 11, 0, 7); ctx.stroke(); ctx.beginPath(); ctx.moveTo(x, y - 18); ctx.lineTo(x, y - 4); ctx.stroke(); }
+  cv.style.cursor = 'crosshair';
+  cv.title = 'Click a place to track it';
+  cv.addEventListener('click', e => {
+    const r = cv.getBoundingClientRect(), mx = (e.clientX - r.left) * 520 / r.width, my = (e.clientY - r.top) * 520 / r.height;
+    let best = null, bd = 22;
+    for (const d of destinations()) { const [x, y] = toC(d.x, d.z); const dd = Math.hypot(x - mx, y - my); if (dd < bd) { bd = dd; best = d; } }
+    if (best) { setWaypoint(best); rerender(); }
+  });
   const p = game.playerPos();
   if (p) { const [x, y] = toC(p.x, p.z); ctx.fillStyle = '#ff3030'; ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.fill(); }
   const canTravel = game.mode === 'world';
@@ -586,22 +597,51 @@ PANELS.map = () => {
     return [Math.round(dist / 1000 * 6 * 1.2), () => { G.s.stats.km += dist / 1000; G.s.pendingGas += dist / 1000 * 6 * 1.2; game.fastTravel(where); closePanel(); }];
   };
   const rows = [];
+  const track = id => { const d = destById(id); if (!d) return null; const on = G.s.waypoint?.id === id; return btn(on ? '📍 Tracking' : 'Track', () => { setWaypoint(on ? null : d); rerender(); }, { cls: on ? 'tracked' : '' }); };
+  rows.push(h('p', { class: 'dim' }, 'Click a place on the map (or Track) to point your compass at it. N opens suggested missions.'));
   { const [cost, go] = travel('town', -70, -8); rows.push(h('div', { class: 'row' }, h('div', { class: 'grow' }, h('b', {}, 'Home Town')), btn(`Fast travel (gas ${fmt(cost)})`, go, { disabled: !canTravel }))); }
   for (const L of LOCATIONS) {
     const un = s.unlockedLocs.includes(L.id);
     const [cost, go] = travel(L.id, ...L.pos);
     rows.push(h('div', { class: 'row' },
       h('div', { class: 'grow' }, h('b', {}, un ? L.name : '??? (locked)'), h('div', { class: 'dim' }, un ? `Owner: ${L.owner} · ${relLevelName(getRel(L.id))} · Tier ${L.tier} · ${Object.keys(L.cats).map(catName).join(', ')}` : L.unlock.hint)),
+      un ? track('loc:' + L.id) : null,
       un ? btn(`Fast travel (gas ${fmt(cost)})`, go, { disabled: !canTravel }) : null));
   }
   for (const D of DINERS) {
     const r = game.overworld.roadSpot(D.road, D.t, 0);
     const [cost, go] = travel({ x: r.x, z: r.z, heading: Math.atan2(LOCATION_BY_ID[D.road].pos[0] - r.x, LOCATION_BY_ID[D.road].pos[1] - r.z) }, r.x, r.z);
     rows.push(h('div', { class: 'row' }, h('div', { class: 'grow' }, h('b', {}, `☕ ${D.name}`), h('div', { class: 'dim' }, `Diner · gossip about ${D.area.map(id => LOCATION_BY_ID[id].name).join(' & ')}`)),
+      track('diner:' + D.id),
       btn(`Fast travel (gas ${fmt(cost)})`, go, { disabled: !canTravel })));
   }
   rows.push(h('p', { class: 'dim' }, '▲ yellow triangles: today\'s yard sales. ■ red squares: roadside diners. The Rusty Nail bar is at the east end of Main St.'));
   return { title: 'County Map', wide: true, content: [h('div', { class: 'cols' }, cv, h('div', {}, ...rows, canTravel ? null : h('p', { class: 'dim' }, 'Leave the building to travel.')))] };
+};
+
+PANELS.missions = () => {
+  const list = missions();
+  const wp = G.s.waypoint;
+  const groups = {};
+  for (const d of destinations()) (groups[d.group] ||= []).push(d);
+  return {
+    title: 'Missions & Waypoints', wide: true,
+    content: [
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, wp ? h('span', { class: 'tracked' }, `📍 Tracking: ${wp.label}`) : h('span', { class: 'dim' }, 'Nothing tracked.')),
+        wp ? btn('Clear', () => { setWaypoint(null); rerender(); }) : null,
+        btn(G.s.autoGoal ? 'Auto-point at next goal: ON' : 'Auto-point at next goal: OFF', () => { G.s.autoGoal = !G.s.autoGoal; save(); events.change(); }, { title: 'When nothing is tracked, the compass points at your next goal.' })),
+      h('div', { class: 'cols' },
+        h('div', {}, h('h3', {}, 'Suggested'),
+          ...(list.length ? list.map(m => h('div', { class: 'row mission' },
+            h('div', { class: 'grow' }, h('span', { class: 'kind' }, m.kind), h('b', {}, m.title), h('div', { class: 'dim' }, m.desc)),
+            m.dest ? btn(wp?.id === m.dest.id ? '📍 Tracking' : 'Track', () => { setWaypoint(m.dest); closePanel(); }, { cls: 'primary' }) : null))
+            : [h('p', { class: 'dim' }, 'Nothing pressing. Go pick something!')])),
+        h('div', {}, h('h3', {}, 'All places'),
+          ...Object.entries(groups).map(([g, ds]) => h('div', {}, h('div', { class: 'dim' }, g),
+            ...ds.map(d => h('div', { class: 'row' }, h('div', { class: 'grow' }, d.label, d.note ? h('span', { class: 'dim' }, ` · ${d.note}`) : null),
+              btn(wp?.id === d.id ? '📍' : 'Track', () => { setWaypoint(wp?.id === d.id ? null : d); rerender(); }))))))),
+    ],
+  };
 };
 
 PANELS.inventory = () => ({
@@ -630,7 +670,8 @@ PANELS.journal = () => {
           h('div', {}, `Bought ${s.stats.bought} (${fmt(s.stats.spent)}) · Sold ${s.stats.sold} (${fmt(s.stats.earned)})`),
           h('div', {}, `Best flip: ${s.stats.bestSale || '-'}`),
           h('h3', {}, 'Gossip notebook'),
-          ...(s.notes.length ? s.notes.map(n => h('div', { class: 'row' }, h('span', { class: 'dim' }, `Day ${n.day} · `), n.text)) : [h('div', { class: 'dim' }, 'Buy a coffee at a roadside diner or a drink at the Rusty Nail and the locals start talking.')]),
+          ...(s.notes.length ? s.notes.map(n => h('div', { class: 'row' }, h('div', { class: 'grow' }, h('span', { class: 'dim' }, `Day ${n.day} · `), n.text),
+            n.dest && destById(n.dest) ? btn('Track', () => { setWaypoint(destById(n.dest)); rerender(); }) : null)) : [h('div', { class: 'dim' }, 'Buy a coffee at a roadside diner or a drink at the Rusty Nail and the locals start talking.')]),
           h('div', {}, 'Relationships: ', ...LOCATIONS.filter(L => s.unlockedLocs.includes(L.id)).map(L => `${L.owner} ${Math.floor(getRel(L.id))} · `)),
           h('div', { style: 'margin-top:12px' }, btn(current.armed ? 'Really erase everything? Click again' : 'Reset save (start over)', () => { if (current.armed) { resetSave(); location.reload(); } else { current.armed = true; rerender(); } }, { cls: 'danger' }))),
         h('div', {},
@@ -745,7 +786,8 @@ export const HELP_HTML = `
 <tr><td>T</td><td>Add a find to your pile, then B to offer on the whole bundle</td></tr>
 <tr><td>F</td><td>Flashlight (indoors)</td></tr>
 <tr><td>Shift / Space</td><td>Sprint / jump · boost / handbrake when driving</td></tr>
-<tr><td>M · I · K · J</td><td>Map (fast travel) · Inventory · Skills · Journal</td></tr>
+<tr><td>M · N</td><td>Map (fast travel, click to track) · Missions &amp; waypoints</td></tr>
+<tr><td>I · K · J</td><td>Inventory · Skills · Journal</td></tr>
 <tr><td>H · Esc</td><td>This help · close menus</td></tr>
 </table>
 <p><b>Sparkles</b> mark finds within your Picker's Eye range - even through piles. Look at a find to see its estimated value: your Appraisal skill narrows the range. Owners' asking prices vary - sometimes a steal, sometimes a rip-off.</p>

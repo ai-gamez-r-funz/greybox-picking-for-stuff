@@ -5,6 +5,7 @@ import { Overworld } from './overworld.js';
 import { Interior } from './interior.js';
 import { ShopFloor } from './shopfloor.js';
 import { EncounterScene, makeEncounter } from './encounters.js';
+import { initNav, updateNav } from './nav.js';
 import { TOWN } from './data.js';
 import * as UI from './ui.js';
 import * as ST from './state.js';
@@ -115,6 +116,7 @@ const encounter = new EncounterScene(camera, {
 game.overworld = overworld; game.interior = interior; game.shopFloor = shopFloor; game.encounter = encounter;
 game.startEncounter = startEncounter;
 const scene3d = () => game.mode === 'interior' ? interior : game.mode === 'encounter' ? encounter : null;
+initNav(overworld);
 initUI(game);
 checkMilestones();
 
@@ -127,7 +129,7 @@ addEventListener('keydown', e => {
   if (e.repeat) return;
   if (isOpen()) {
     const k = panelKind();
-    if (e.code === 'Escape' || (e.code === 'KeyM' && k === 'map') || (e.code === 'KeyI' && k === 'inventory') || (e.code === 'KeyK' && k === 'skills') || (e.code === 'KeyJ' && k === 'journal')) closePanel();
+    if (e.code === 'Escape' || (e.code === 'KeyM' && k === 'map') || (e.code === 'KeyI' && k === 'inventory') || (e.code === 'KeyK' && k === 'skills') || (e.code === 'KeyJ' && k === 'journal') || (e.code === 'KeyN' && k === 'missions')) closePanel();
     return;
   }
   input.keys.add(e.code); input.pressed.add(e.code);
@@ -138,6 +140,7 @@ addEventListener('keydown', e => {
     case 'KeyT': scene3d()?.togglePile(); break;
     case 'KeyF': scene3d()?.toggleFlash(); break;
     case 'KeyM': showPanel('map'); break;
+    case 'KeyN': showPanel('missions'); break;
     case 'KeyI': case 'Tab': showPanel('inventory'); break;
     case 'KeyK': showPanel('skills'); break;
     case 'KeyJ': showPanel('journal'); break;
@@ -192,6 +195,7 @@ function frame(t) {
     setPrompt(isOpen() ? '' : interior.prompt());
     renderer.render(interior.scene, camera);
   }
+  updateNav(dt, camera, game.mode, game.playerPos());
   lockHint.style.display = !isOpen() && document.pointerLockElement !== canvas ? 'block' : 'none';
   input.pressed.clear(); input.mdx = input.mdy = 0;
   saveTimer += dt; hudTimer += dt;

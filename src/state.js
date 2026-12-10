@@ -66,7 +66,9 @@ export function newState() {
     plays: {},         // minigame id -> day of last free play
     lastPoliceDay: 0,
     encounters: 0,
-    notes: [],         // gossip notebook: [{ day, text }]
+    notes: [],         // gossip notebook: [{ day, text, dest }]
+    waypoint: null,    // tracked destination { id, label, x, z, r }
+    autoGoal: true,    // point at the next goal when nothing is tracked
     log: [],
   };
 }
@@ -99,8 +101,8 @@ export function addBuff(id, name, skillKey, amount) {
   toast(`${name}: +${amount} ${skillKey} for today`, 'good');
   save(); events.change();
 }
-export function addNote(text) {
-  G.s.notes.unshift({ day: G.s.day, text });
+export function addNote(text, dest = null) { // dest: a navigation target id (see nav.js) so tips can be tracked
+  G.s.notes.unshift({ day: G.s.day, text, dest });
   G.s.notes.length = Math.min(G.s.notes.length, 14);
   toast(text, 'tip');
   save(); events.change();
