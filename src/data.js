@@ -328,7 +328,7 @@ export const OWN_SHOP = {
 
 export const GARAGE_CAP = 20;
 // Town layout (x, z). Shops face Main Street (z = 0).
-export const TOWN = { home: [-80, -32], hangout: [48, -32], dealer: [48, 32], ownShop: [-80, 32] };
+export const TOWN = { home: [-80, -32], hangout: [48, -32], dealer: [48, 32], ownShop: [-80, 32], bar: [80, 32] };
 export const LIVING_COST = 15;
 export const GAS_PER_KM = 6;
 export const RESTOCK_DAYS = 3;
@@ -351,3 +351,71 @@ export const MILESTONES = [
   { id: 'all_locs', name: 'Every Barn in the County', desc: 'Unlock all locations.' },
   { id: 'legend', name: 'Picker Legend', desc: 'Own a shop with a manager, unlock everything, and reach $100,000 net worth.' },
 ];
+
+// ---------- Encounters: everything off the beaten path is still just picking + haggling ----------
+// "Goods" are pickable things that aren't finds: menu items, cop-car contents, minigame tokens.
+// Each has a mesh (parts), a base ask, and an effect id that encounters.js applies when you buy it.
+const G_ = (id, name, desc, ask, parts, color, extra = {}) => ({ id, name, desc, ask, parts, color, ...extra });
+export const GOODS = {
+  coffee:  G_('coffee', 'Cup of Joe', 'Bottomless, burnt, essential. The waitress spills gossip with every refill. (+1 Eye today)', 3,
+    [C(.06, .1, 0, 0, 0, 0xf4f4f4), B(.02, .05, .04, .07, .03, 0, 0xf4f4f4), C(.055, .01, 0, .1, 0, 0x3a2412)], 0xf4f4f4),
+  pie:     G_('pie', 'Slice of Pie', "Famous around here. Bring the rest of the pie to the area's owners and they'll warm right up.", 6,
+    [B(.2, .06, .14, 0, 0, 0, 0xd9a35a), B(.2, .015, .14, 0, .06, 0, 0x9b2c2c)], 0xd9a35a),
+  special: G_('special', 'Blue Plate Special', 'Meatloaf, mash and a mountain of gravy. You feel strong and friendly. (+1 Strength, +1 Charm today)', 12,
+    [C(.16, .02, 0, 0, 0, 0x6a8ac8), B(.12, .05, .08, -.02, .02, 0, 0x7a4a2a), S(.04, .06, .02, .02, 0xf0e8c8)], 0x6a8ac8),
+  paper:   G_('paper', 'Local Paper', 'The classifieds list a yard sale on the road near here today.', 2,
+    [B(.3, .03, .22, 0, 0, 0, 0xe8e4d8), B(.26, .005, .05, 0, .03, -.06, 0x333333)], 0xe8e4d8),
+  beer:    G_('beer', 'Cold One', "Pickers talk shop after a beer. You'll hear what tomorrow's hot item is.", 5,
+    [C(.035, .2, 0, 0, 0, 0x6b4a1a), C(.015, .07, 0, .2, 0, 0x6b4a1a)], 0x6b4a1a),
+  whiskey: G_('whiskey', 'Top-Shelf Whiskey', 'The old-timers loosen up: they name the single best piece sitting in any barn you can reach. (+1 Charm today)', 22,
+    [B(.1, .22, .1, 0, 0, 0, 0xb5651d), C(.025, .08, 0, .22, 0, 0xb5651d)], 0xb5651d),
+  jukebox: G_('jukebox', 'Jukebox Quarter', 'Play your song. Feeling lucky, you haggle sharper. (+1 Haggling today)', 1,
+    [C(.09, .02, 0, 0, 0, 0xd0d0d0, Math.PI / 2)], 0xd0d0d0),
+  mystery: G_('mystery', "Stranger's Mystery Box", 'A guy in the back booth swears there is something good inside. Could be junk...', 90,
+    [B(.4, .3, .4, 0, 0, 0, 0x5a3a2a), B(.42, .04, .42, 0, .3, 0, 0x3a2418)], 0x5a3a2a),
+  ticket:  G_('ticket', 'Traffic Cone', "Officer Dale's least favourite cone. Buying it squares the ticket.", 0,
+    [B(.32, .04, .32, 0, 0, 0, 0xff6a00), C(.12, .4, 0, .04, 0, 0xff6a00), C(.09, .06, 0, .22, 0, 0xffffff)], 0xff6a00),
+  donuts:  G_('donuts', 'Box of Donuts', "Dale's breakfast. Square the ticket and share a cruller. (+1 Charm today)", 0,
+    [B(.36, .1, .26, 0, 0, 0, 0xf0d0e0), S(.05, -.08, .1, 0, 0xc88a4a), S(.05, .08, .1, 0, 0xc88a4a)], 0xf0d0e0),
+  hat:     G_('hat', "Officer's Spare Hat", 'Squares the ticket, and folks sure do respect the hat. (+2 Charm today)', 0,
+    [C(.16, .03, 0, 0, 0, 0x1a2a4a), C(.11, .1, 0, .03, 0, 0x1a2a4a), B(.08, .04, .01, 0, .08, .11, 0xd4af37)], 0x1a2a4a),
+  token_shuffle: G_('token_shuffle', 'Swap Meet Shuffle Token', 'Dusty\'s tabletop game: match three of a kind from your own collection, win a crack at a prize.', 0,
+    [C(.07, .015, 0, 0, 0, 0xd4af37, Math.PI / 2)], 0xd4af37),
+  token_merge:   G_('token_merge', 'Tinker Table Token', "Marge's junk-merge table: dig odds and ends, combine pairs into better pieces, keep the best.", 0,
+    [C(.07, .015, 0, 0, 0, 0x6ab0d4, Math.PI / 2)], 0x6ab0d4),
+  napkin:  G_('napkin', "Dusty's Napkin Map", 'Scribbled directions to a salvage yard. Dusty wants paying for it.', 100,
+    [B(.24, .01, .24, 0, 0, 0, 0xf8f8f0), B(.18, .002, .01, 0, .01, 0, 0x2a4aa0)], 0xf8f8f0),
+  notebook:G_('notebook', "Marge's Little Black Book", 'Directions to a drive-in that closed in \'89 and kept everything.', 400,
+    [B(.16, .03, .22, 0, 0, 0, 0x202020)], 0x202020),
+  lesson:  G_('lesson', "Marge's Haggling Notes", '"Never say the first number, sugar." A permanent +1 Haggling.', 1000,
+    [B(.22, .02, .28, 0, 0, 0, 0xf0e080), B(.18, .003, .2, 0, .02, 0, 0x8080a0)], 0xf0e080),
+  contract:G_('contract', 'Partnership Contract', "Frankie's handshake deal, on a napkin. Two pickers can haul the big stuff - and Frankie knows a Colonel.", 2500,
+    [B(.22, .01, .3, 0, 0, 0, 0xfaf6e8), B(.1, .003, .02, .04, .01, .1, 0x1a1a6a)], 0xfaf6e8),
+  ledger:  G_('ledger', "Old Pete's Ledger", 'Sixty years of deals - and an address for the Vandermeer warehouse.', 3000,
+    [B(.24, .06, .3, 0, 0, 0, 0x5a2020)], 0x5a2020),
+};
+
+// Roadside diners: area gossip. Placed along the road to `road` (a location id) at fraction t.
+export const DINERS = [
+  { id: 'mabel', name: "Mabel's Truck Stop", road: 'miller', t: 0.45, side: 1, area: ['miller', 'hargrove'], waitress: 'Mabel', persona: 'easygoing', color: 0xe8b8b8 },
+  { id: 'spoon', name: 'The Chrome Spoon', road: 'salvage', t: 0.4, side: -1, area: ['salvage', 'warehouse'], waitress: 'Flo', persona: 'chatty', color: 0xc8d8e8 },
+  { id: 'fort', name: 'Fort Coffee', road: 'drivein', t: 0.5, side: 1, area: ['drivein', 'compound'], waitress: 'Sgt. Rita', persona: 'stubborn', color: 0xb8c8a0 },
+];
+export const DINER_MENU = ['coffee', 'pie', 'special', 'paper'];
+export const BAR = { id: 'bar', name: 'The Rusty Nail', bartender: 'Big Sal', persona: 'shrewd', menu: ['beer', 'whiskey', 'jukebox', 'mystery'] };
+
+// The law. Speed on the open road and Officer Dale pulls you over. The only way out: pick something from the cruiser and pay for it.
+export const POLICE = { officer: 'Officer Dale', persona: 'stubborn', fineBase: 40, finePerLevel: 12, chancePerSec: 0.06, goods: ['ticket', 'donuts', 'hat'] };
+
+// Yard sales pop up beside the roads.
+export const YARD_SELLERS = [
+  { name: 'Barb', persona: 'chatty' }, { name: 'Cletus', persona: 'easygoing' }, { name: 'The Hendersons', persona: 'sentimental' },
+  { name: 'Skeeter', persona: 'horsetrader' }, { name: 'Mrs. Pruitt', persona: 'stubborn' }, { name: 'A Guy Named Ray', persona: 'shrewd' },
+];
+
+// Hangout minigame hosts and prices.
+export const MINIGAMES = {
+  shuffle: { name: 'Swap Meet Shuffle', host: 'Dusty Dave', persona: 'easygoing', token: 'token_shuffle', extraPlay: 40, moves: 18 },
+  merge:   { name: 'Tinker Table', host: 'Marge', persona: 'horsetrader', token: 'token_merge', extraPlay: 40, digs: 22 },
+};
+export const CAT_GLYPH = { toys: '🧸', signs: '🪧', auto: '🚗', furniture: '🪑', tools: '🔧', music: '🎸', militaria: '🎖️' };

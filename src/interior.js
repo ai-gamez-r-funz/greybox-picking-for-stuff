@@ -33,6 +33,8 @@ function getSparkleTex() {
   return sparkleTex;
 }
 
+export { STYLE, GP, GS, GO };
+
 export class Interior {
   constructor(camera, hooks) {
     this.camera = camera;
@@ -48,14 +50,11 @@ export class Interior {
     this.pile = [];
   }
 
-  enter(bId) {
-    const B = BUILDING_BY_ID[bId];
-    const L = LOCATION_BY_ID[B.loc];
-    this.B = B; this.L = L;
-    const st = STYLE[B.style];
+  // Physics world + scene common to every interior (barns and encounter scenes).
+  initWorld(bg = 0x0e0d0b, fogFar = 30) {
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0e0d0b);
-    this.scene.fog = new THREE.Fog(0x0e0d0b, 8, Math.max(B.w, B.d) * 1.6);
+    this.scene.background = new THREE.Color(bg);
+    this.scene.fog = new THREE.Fog(bg, 8, fogFar);
     this.world = new CANNON.World({ gravity: new CANNON.Vec3(0, -18, 0) });
     this.world.allowSleep = true;
     this.world.broadphase = new CANNON.SAPBroadphase(this.world);
@@ -66,9 +65,68 @@ export class Interior {
     this.playerMat = new CANNON.Material('player');
     this.world.addContactMaterial(new CANNON.ContactMaterial(this.objMat, this.objMat, { friction: 0.45, restitution: 0.1 }));
     this.world.addContactMaterial(new CANNON.ContactMaterial(this.playerMat, this.objMat, { friction: 0, restitution: 0 }));
-    this.objs = []; this.held = null; this.pile = [];
+    this.objs = []; this.held = null; this.pile = []; this.particles = [];
+  }
 
+  addFlashlight() {
+    this.flash = new THREE.SpotLight(0xfff4dd, G.s.upgrades.flashlight ? 60 : 28, G.s.upgrades.flashlight ? 22 : 13, G.s.upgrades.flashlight ? 0.62 : 0.45, 0.5, 1.4);
+    this.flash.castShadow = true;
+    this.flash.shadow.mapSize.set(1024, 1024);
+    this.flash.shadow.camera.near = 0.2;
+    this.scene.add(this.flash, this.flash.target);
+    this.flash.visible = this.flashOn;
+  }
+
+  // Floor, walls, ceiling and a door at +z. opts.outdoor: just ground + invisible fence, no roof.
+  buildRoom(w, d, h, st, opts = {}) {
+    if (opts.outdoor) {
+      this.scene.add(box(w + 60, 0.2, d + 60, st.floor, 0, -0.1, 0));
+      this.staticBox(w / 2 + 2, 0.5, d / 2 + 2, 0, -0.5, 0);
+      for (const [hx, hz, x, z] of [[w / 2 + 2, 1, 0, -d / 2 - 1], [w / 2 + 2, 1, 0, d / 2 + 1], [1, d / 2 + 2, -w / 2 - 1, 0], [1, d / 2 + 2, w / 2 + 1, 0]]) this.staticBox(hx, 4, hz, x, 3, z);
+      this.doorPos = new THREE.Vector3(0, 1.2, d / 2 - 0.5);
+      return;
+    }
+    this.scene.add(box(w, 0.2, d, st.floor, 0, -0.1, 0));
+    this.staticBox(w / 2 + 2, 0.5, d / 2 + 2, 0, -0.5, 0);
+    this.scene.add(box(w, 0.2, d, st.ceil ?? 0x2a2622, 0, h + 0.1, 0));
+    const wallT = 0.3;
+    const walls = [
+      [w + wallT * 2, h, wallT, 0, h / 2, -d / 2 - wallT / 2],
+      [wallT, h, d, -w / 2 - wallT / 2, h / 2, 0],
+      [wallT, h, d, w / 2 + wallT / 2, h / 2, 0],
+      [w + wallT * 2, h, wallT, 0, h / 2, d / 2 + wallT / 2],
+    ];
+    for (const [ww, hh, dd, x, y, z] of walls) this.scene.add(box(ww, hh, dd, st.wall, x, y, z));
+    // thick colliders so fast-thrown junk can't tunnel through the walls
+    this.staticBox(w / 2 + 2, h / 2 + 1, 1, 0, h / 2, -d / 2 - 1);
+    this.staticBox(w / 2 + 2, h / 2 + 1, 1, 0, h / 2, d / 2 + 1);
+    this.staticBox(1, h / 2 + 1, d / 2 + 2, -w / 2 - 1, h / 2, 0);
+    this.staticBox(1, h / 2 + 1, d / 2 + 2, w / 2 + 1, h / 2, 0);
+    this.staticBox(w / 2, 0.5, d / 2, 0, h + 0.5, 0); // ceiling collider
+    if (!opts.noStripes) for (let y = 0.6; y < h; y += 0.9) this.scene.add(box(w, 0.04, 0.02, 0x000000, 0, y, -d / 2 + 0.01));
+    const door = box(2.2, 2.9, 0.12, 0x5a3a20, 0, 1.45, d / 2 - 0.02);
+    this.scene.add(door);
+    const doorGlow = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 2.7), new THREE.MeshBasicMaterial({ color: 0xffe8b0 }));
+    doorGlow.position.set(0, 1.4, d / 2 - 0.1); doorGlow.rotation.y = Math.PI; doorGlow.material.side = THREE.DoubleSide;
+    this.scene.add(doorGlow);
+    const ex = label('EXIT', { height: 0.5, bg: 'rgba(30,120,30,0.9)' });
+    ex.position.set(0, 3.2, d / 2 - 0.3); this.scene.add(ex);
+    this.doorPos = new THREE.Vector3(0, 1.2, d / 2 - 0.5);
+  }
+
+  settle() {
+    for (let i = 0; i < 180; i++) this.world.step(1 / 60);
+    for (const o of this.objs) { o.body.velocity.setZero(); o.body.angularVelocity.setZero(); }
+    this.syncMeshes();
+  }
+
+  enter(bId) {
+    const B = BUILDING_BY_ID[bId];
+    const L = LOCATION_BY_ID[B.loc];
+    this.B = B; this.L = L;
+    const st = STYLE[B.style];
     const { w, d, h } = B;
+    this.initWorld(0x0e0d0b, Math.max(w, d) * 1.6);
     // lights
     this.scene.add(new THREE.HemisphereLight(0x8090a0, 0x302820, 0.45));
     this.scene.add(new THREE.AmbientLight(0xffffff, 0.12));
@@ -86,54 +144,11 @@ export class Interior {
     // light shafts from "windows"
     const shaft = new THREE.Mesh(new THREE.BoxGeometry(1.2, h * 1.4, 0.4), new THREE.MeshBasicMaterial({ color: 0xfff2c0, transparent: true, opacity: 0.06, depthWrite: false }));
     shaft.position.set(-w / 4, h / 2, 0); shaft.rotation.z = 0.5; this.scene.add(shaft);
-
-    this.flash = new THREE.SpotLight(0xfff4dd, G.s.upgrades.flashlight ? 60 : 28, G.s.upgrades.flashlight ? 22 : 13, G.s.upgrades.flashlight ? 0.62 : 0.45, 0.5, 1.4);
-    this.flash.castShadow = true;
-    this.flash.shadow.mapSize.set(1024, 1024);
-    this.flash.shadow.camera.near = 0.2;
-    this.scene.add(this.flash, this.flash.target);
-    this.flash.visible = this.flashOn;
-
-    // room shell
-    const floorMesh = box(w, 0.2, d, st.floor, 0, -0.1, 0); this.scene.add(floorMesh);
-    this.staticBox(w / 2 + 2, 0.5, d / 2 + 2, 0, -0.5, 0);
-    const ceil = box(w, 0.2, d, 0x2a2622, 0, h + 0.1, 0); this.scene.add(ceil);
-    const wallT = 0.3;
-    const walls = [
-      [w + wallT * 2, h, wallT, 0, h / 2, -d / 2 - wallT / 2],
-      [wallT, h, d, -w / 2 - wallT / 2, h / 2, 0],
-      [wallT, h, d, w / 2 + wallT / 2, h / 2, 0],
-      [w + wallT * 2, h, wallT, 0, h / 2, d / 2 + wallT / 2],
-    ];
-    for (const [ww, hh, dd, x, y, z] of walls) {
-      this.scene.add(box(ww, hh, dd, st.wall, x, y, z));
-    }
-    // thick colliders so fast-thrown junk can't tunnel through the walls
-    this.staticBox(w / 2 + 2, h / 2 + 1, 1, 0, h / 2, -d / 2 - 1);
-    this.staticBox(w / 2 + 2, h / 2 + 1, 1, 0, h / 2, d / 2 + 1);
-    this.staticBox(1, h / 2 + 1, d / 2 + 2, -w / 2 - 1, h / 2, 0);
-    this.staticBox(1, h / 2 + 1, d / 2 + 2, w / 2 + 1, h / 2, 0);
-    this.staticBox(w / 2, 0.5, d / 2, 0, h + 0.5, 0); // ceiling collider
-    // plank stripes on walls for some texture
-    for (let y = 0.6; y < h; y += 0.9) {
-      this.scene.add(box(w, 0.04, 0.02, 0x000000, 0, y, -d / 2 + 0.01));
-    }
-    // door
-    const door = box(2.2, 2.9, 0.12, 0x5a3a20, 0, 1.45, d / 2 - 0.02);
-    this.scene.add(door);
-    const doorGlow = new THREE.Mesh(new THREE.PlaneGeometry(2.0, 2.7), new THREE.MeshBasicMaterial({ color: 0xffe8b0 }));
-    doorGlow.position.set(0, 1.4, d / 2 - 0.1); doorGlow.rotation.y = Math.PI; doorGlow.material.side = THREE.DoubleSide;
-    this.scene.add(doorGlow);
-    const ex = label('EXIT', { height: 0.5, bg: 'rgba(30,120,30,0.9)' });
-    ex.position.set(0, 3.2, d / 2 - 0.3); this.scene.add(ex);
-    this.doorPos = new THREE.Vector3(0, 1.2, d / 2 - 0.5);
-
+    this.addFlashlight();
+    this.buildRoom(w, d, h, st);
     this.populate(bId);
     this.makePlayer();
-    // settle the piles
-    for (let i = 0; i < 180; i++) this.world.step(1 / 60);
-    for (const o of this.objs) { o.body.velocity.setZero(); o.body.angularVelocity.setZero(); }
-    this.syncMeshes();
+    this.settle();
   }
 
   staticBox(hx, hy, hz, x, y, z) {
@@ -449,10 +464,10 @@ export class Interior {
     const hits = this.ray.intersectObjects(meshes, true);
     this.look = hits.length ? { obj: hits[0].object.userData.obj, point: hits[0].point } : null;
     const target = this.held || this.look?.obj;
-    if (target && target.kind === 'find') {
+    if (target && target.kind === 'find' && target.find) {
       if (markSeen(target.find.id)) this.hooks.toast(`New catalog entry: ${target.find.name} (+10 XP)`);
     }
-    this.hooks.info(target && target.kind === 'find' ? this.infoFor(target) : null);
+    this.hooks.info(target && (target.kind === 'find' || target.kind === 'good') ? this.infoFor(target) : null);
   }
 
   infoFor(o) {
