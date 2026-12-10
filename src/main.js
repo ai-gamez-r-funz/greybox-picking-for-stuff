@@ -6,6 +6,8 @@ import { Interior } from './interior.js';
 import { ShopFloor } from './shopfloor.js';
 import { EncounterScene, makeEncounter } from './encounters.js';
 import { initNav, updateNav } from './nav.js';
+import { SET, touchWanted } from './settings.js';
+import { initTouch, updateTouch } from './touch.js';
 import { TOWN } from './data.js';
 import * as UI from './ui.js';
 import * as ST from './state.js';
@@ -26,6 +28,7 @@ addEventListener('resize', () => {
 const hadSave = load();
 ensureDemand();
 if (!G.s.requests.length) ST.refreshRequests();
+if (G.s.dayStart?.day !== G.s.day) ST.startDay();
 
 const game = {
   mode: 'world',
@@ -129,7 +132,7 @@ addEventListener('keydown', e => {
   if (e.repeat) return;
   if (isOpen()) {
     const k = panelKind();
-    if (e.code === 'Escape' || (e.code === 'KeyM' && k === 'map') || (e.code === 'KeyI' && k === 'inventory') || (e.code === 'KeyK' && k === 'skills') || (e.code === 'KeyJ' && k === 'journal') || (e.code === 'KeyN' && k === 'missions')) closePanel();
+    if (e.code === 'Escape' || (e.code === 'KeyM' && k === 'map') || (e.code === 'KeyI' && k === 'inventory') || (e.code === 'KeyK' && k === 'skills') || (e.code === 'KeyJ' && k === 'journal') || (e.code === 'KeyN' && k === 'missions') || (e.code === 'KeyO' && k === 'settings')) closePanel();
     return;
   }
   input.keys.add(e.code); input.pressed.add(e.code);
@@ -141,6 +144,7 @@ addEventListener('keydown', e => {
     case 'KeyF': scene3d()?.toggleFlash(); break;
     case 'KeyM': showPanel('map'); break;
     case 'KeyN': showPanel('missions'); break;
+    case 'KeyO': showPanel('settings'); break;
     case 'KeyI': case 'Tab': showPanel('inventory'); break;
     case 'KeyK': showPanel('skills'); break;
     case 'KeyJ': showPanel('journal'); break;
@@ -160,8 +164,11 @@ canvas.addEventListener('mousedown', e => {
 });
 addEventListener('mouseup', e => { if (e.button === 2) rmb = false; });
 addEventListener('mousemove', e => {
-  if (document.pointerLockElement === canvas || rmb) { input.mdx += e.movementX; input.mdy += e.movementY; }
+  if (document.pointerLockElement === canvas || rmb) { input.mdx += e.movementX * SET.sens; input.mdy += e.movementY * SET.sens * (SET.invertY ? -1 : 1); }
 });
+
+const touchOn = touchWanted();
+if (touchOn) initTouch({ input, primary: () => scene3d()?.primary() });
 
 // ---------- loop ----------
 const timer = new THREE.Timer();
@@ -191,12 +198,14 @@ function frame(t) {
   } else {
     interior.update(dt, inp);
     const B = BUILDING_BY_ID[game.building];
-    setRegion(`${LOCATION_BY_ID[B.loc].name} - ${B.name}`);
+    const left = SET.findCounter ? interior.findsLeft() : null;
+    setRegion(`${LOCATION_BY_ID[B.loc].name} - ${B.name}${left ? ` · ${left.left ? `${left.left} find${left.left > 1 ? 's' : ''} left${left.spotted ? ` (${left.spotted} spotted)` : ''}` : 'picked clean'}` : ''}`);
     setPrompt(isOpen() ? '' : interior.prompt());
     renderer.render(interior.scene, camera);
   }
   updateNav(dt, camera, game.mode, game.playerPos());
-  lockHint.style.display = !isOpen() && document.pointerLockElement !== canvas ? 'block' : 'none';
+  lockHint.style.display = !touchOn && !isOpen() && document.pointerLockElement !== canvas ? 'block' : 'none';
+  updateTouch(game.mode, isOpen());
   input.pressed.clear(); input.mdx = input.mdy = 0;
   saveTimer += dt; hudTimer += dt;
   if (hudTimer > 0.5) { hudTimer = 0; updateHUD(); }

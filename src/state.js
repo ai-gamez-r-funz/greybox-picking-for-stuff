@@ -67,6 +67,8 @@ export function newState() {
     lastPoliceDay: 0,
     encounters: 0,
     notes: [],         // gossip notebook: [{ day, text, dest }]
+    dayStart: null,    // snapshot at the start of the day for the end-of-day summary
+    todayBest: null,   // best flip today { name, profit }
     waypoint: null,    // tracked destination { id, label, x, z, r }
     autoGoal: true,    // point at the next goal when nothing is tracked
     log: [],
@@ -437,15 +439,16 @@ export function recordSale(it, price, silent) {
   addXP(Math.max(5, profit * 0.6) + 6);
   milestone('first_sale');
   if (profit >= 500) milestone('big_profit');
+  if (profit > (G.s.todayBest?.profit ?? -Infinity)) G.s.todayBest = { name: f.name, profit };
   if (!silent) toast(`Sold ${f.name} for ${fmt(price)} (${profit >= 0 ? '+' : ''}${fmt(profit)})`, profit >= 0 ? 'good' : 'bad');
 }
-export function sellToShop(shopId, uid) {
+export function sellToShop(shopId, uid, silent) {
   const it = findOwned(uid);
   if (!it) return;
   const price = shopOffer(shopId, it);
   if (!price) return;
   removeOwned(uid);
-  recordSale(it, price);
+  recordSale(it, price, silent);
   checkMilestones(); save(); events.change();
 }
 // Try to push the shop for more. Once per item per day.
@@ -557,9 +560,23 @@ function finishRestore(j) {
 }
 
 // ---------- Day cycle ----------
+// Snapshot for the end-of-day summary.
+export function startDay() {
+  const s = G.s;
+  s.dayStart = { day: s.day, money: s.money, earned: s.stats.earned, spent: s.stats.spent, sold: s.stats.sold, bought: s.stats.bought, km: s.stats.km, xp: s.xp, level: s.level, encounters: s.encounters, seen: Object.keys(s.catalog).length };
+  s.todayBest = null;
+}
+export function daySummary() {
+  const s = G.s, d = s.dayStart;
+  if (!d) return null;
+  return { day: d.day, sold: s.stats.sold - d.sold, earned: s.stats.earned - d.earned, bought: s.stats.bought - d.bought, spent: s.stats.spent - d.spent,
+    km: s.stats.km - d.km, levels: s.level - d.level, encounters: s.encounters - d.encounters, newFinds: Object.keys(s.catalog).length - d.seen, best: s.todayBest };
+}
 export function sleep() {
   const report = [];
   const s = G.s;
+  const moneyBefore = s.dayStart?.money ?? s.money;
+  s.lastSummary = daySummary();
   report.push(`Living costs: -${fmt(LIVING_COST)}`);
   s.money -= LIVING_COST;
   if (s.pendingGas > 0) { report.push(`Gas: -${fmt(s.pendingGas)}`); s.money -= s.pendingGas; s.pendingGas = 0; }
@@ -577,6 +594,8 @@ export function sleep() {
   const sh = SHOP_BY_ID[s.rumor.shop];
   report.push(`Rumor: ${sh.name} is hungry for ${CATEGORIES[s.rumor.cat].name} today.`);
   checkMilestones();
+  if (s.lastSummary) s.lastSummary.net = s.money - moneyBefore;
+  startDay();
   save(); events.change();
   return report;
 }

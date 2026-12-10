@@ -12,7 +12,7 @@ canvas { display: block; }
 #goal { position: fixed; top: 48px; right: 10px; max-width: 360px; background: rgba(40,30,10,.78); color: #ffe7a8; padding: 6px 12px; border-radius: 8px; font-size: 13px; pointer-events: none; }
 #crosshair { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); color: rgba(255,255,255,.8); font-size: 22px; pointer-events: none; text-shadow: 0 0 3px #000; }
 #prompt { position: fixed; left: 50%; bottom: 70px; transform: translateX(-50%); background: rgba(10,10,10,.8); padding: 8px 16px; border-radius: 6px; font-size: 15px; display: none; pointer-events: none; white-space: nowrap; }
-#keys { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); color: #bbb; font-size: 12px; background: rgba(0,0,0,.5); padding: 4px 10px; border-radius: 6px; pointer-events: none; }
+#keys { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); white-space: nowrap; color: #bbb; font-size: 12px; background: rgba(0,0,0,.5); padding: 4px 10px; border-radius: 6px; pointer-events: none; }
 #info { position: fixed; right: 10px; top: 50%; transform: translateY(-50%); width: 260px; background: rgba(15,15,15,.88); border: 1px solid #555; border-radius: 8px; padding: 10px 12px; display: none; pointer-events: none; }
 #info .iname { font-size: 17px; font-weight: 700; margin-bottom: 4px; }
 #info table { width: 100%; margin-top: 6px; } #info td:last-child { text-align: right; }
@@ -23,7 +23,7 @@ canvas { display: block; }
 .toast.good { border-color: #5c5; } .toast.bad { border-color: #d55; } .toast.gold { border-color: #fb4; color: #ffe2a0; font-weight: 600; } .toast.tip { border-color: #6bf; color: #cfe6ff; }
 .toast.fade { opacity: 0; }
 #fade { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity .25s; }
-#panel { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; align-items: center; justify-content: center; }
+#panel { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.55); display: none; align-items: center; justify-content: center; }
 .pbox { background: #232120; border: 1px solid #555; border-radius: 10px; width: min(620px, 94vw); max-height: 88vh; display: flex; flex-direction: column; box-shadow: 0 10px 40px #000; }
 .pbox.wide { width: min(1040px, 96vw); }
 .phead { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; border-bottom: 1px solid #444; background: #2e2a26; border-radius: 10px 10px 0 0; }
@@ -74,3 +74,33 @@ ul { margin: 6px 0; padding-left: 20px; }
 .mission { border-left: 4px solid #6bf; }
 .mission .kind { display: inline-block; min-width: 70px; font-size: 11px; text-transform: uppercase; color: #9cf; }
 .tracked { color: #ff8080; font-weight: 700; }
+
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin-bottom: 8px; }
+.stat { background: rgba(255,255,255,0.05); border-radius: 6px; padding: 6px 10px; }
+
+/* touch controls */
+#touch { position: fixed; inset: 0; z-index: 20; pointer-events: none; user-select: none; -webkit-user-select: none; }
+#touch * { touch-action: none; }
+#touch .t-look { position: absolute; inset: 0; pointer-events: auto; }
+#touch .t-stick { position: absolute; left: 24px; bottom: 30px; width: 130px; height: 130px; border-radius: 50%; background: rgba(255,255,255,.12); border: 2px solid rgba(255,255,255,.35); pointer-events: auto; }
+#touch .t-knob { position: absolute; left: 40px; top: 40px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255,255,255,.45); }
+#touch .t-btns { position: absolute; right: 16px; bottom: 30px; display: grid; grid-template-columns: repeat(3, 64px); gap: 8px; pointer-events: none; direction: rtl; }
+#touch .t-btns button, #touch .t-menu button { pointer-events: auto; direction: ltr; background: rgba(30,30,30,.7); color: #fff; border: 2px solid rgba(255,255,255,.35); border-radius: 12px; font-size: 13px; padding: 0; }
+#touch .t-btns button { width: 64px; height: 56px; }
+#touch .t-btns button.big { background: rgba(40,120,60,.8); }
+#touch button.down, #touch button.on { background: rgba(255,208,64,.75) !important; color: #000; }
+#touch .t-menu { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); display: flex; gap: 6px; }
+#touch .t-menu button { width: 60px; height: 32px; font-size: 12px; }
+#touch.panel-open .t-look, #touch.panel-open .t-stick, #touch.panel-open .t-btns { display: none; }
+body.touch #keys, body.touch #lockhint { display: none !important; }
+body.touch #minimap { bottom: auto; top: 100px; right: 10px; }
+body.touch #toasts { width: min(440px, 42vw); left: 170px; bottom: 50px; }
+body.touch #prompt { bottom: 130px; font-size: 13px; white-space: normal; max-width: 60vw; text-align: center; }
+@media (max-width: 900px), (max-height: 500px) {
+  #hud { font-size: 12px; min-width: 0; padding: 6px 10px; } #hud .money { font-size: 17px; }
+  #goal { display: none; }
+  #info { width: 200px; font-size: 12px; }
+  #nav { font-size: 12px; top: 6px; }
+  body.touch #minimap { width: 140px !important; height: 140px !important; top: 52px; }
+  .pbox { max-width: 98vw !important; max-height: 94vh !important; }
+}

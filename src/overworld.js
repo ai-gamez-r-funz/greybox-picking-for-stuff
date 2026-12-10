@@ -1,7 +1,7 @@
 // Overworld: home town, roads, picking locations. On-foot FPS walker + arcade car.
 import * as THREE from 'three';
 import { SHOPS, LOCATIONS, LOCATION_BY_ID, TOWN, VEHICLES, DINERS, POLICE, BAR, YARD_SELLERS } from './data.js';
-import { G, getRel, relLevelName, chargeGas, vehicle, mulberry32, hashStr } from './state.js';
+import { G, getRel, relLevelName, chargeGas, vehicle, mulberry32, hashStr, shopOffer } from './state.js';
 import { box, mat, label, signPlane, person, vehicleMesh, tree } from './meshes.js';
 
 const TOWN_EXITS = { W: [-100, 0], E: [100, 0], N: [0, -50], S: [0, 50] };
@@ -141,6 +141,7 @@ export class Overworld {
       const hex = '#' + s.color.toString(16).padStart(6, '0');
       const { doorX, doorZ } = place(s.pos[0], s.pos[1], { w: 20, d: 14, h: 7, color: 0xb9b2a6, sign: s.name, signBg: hex });
       this.interactables.push({ x: doorX, z: doorZ, r: 3.5, text: () => `Enter ${s.name}`, act: () => this.hooks.openPanel('shop', s.id) });
+      (this.shopTags ||= {})[s.id] = { x: s.pos[0], z: doorZ + (s.pos[1] < 0 ? -2 : 2), sprite: null, text: '' };
     }
     const home = place(TOWN.home[0], TOWN.home[1], { w: 16, d: 12, h: 5, color: 0xd8d0c0, roof: 'gable', sign: 'HOME', signBg: '#4a6fa5' });
     this.interactables.push({ x: home.doorX, z: home.doorZ, r: 3.5, text: () => 'Go home (sleep, garage, skills)', act: () => this.hooks.openPanel('home') });
@@ -344,6 +345,24 @@ export class Overworld {
   }
   yardKey() { return `${G.s.day}:${G.s.plays['paper:' + G.s.day] || ''}:${G.s.unlockedLocs.length}`; }
 
+  // Floating "buys 3 of yours · ~$420" tags over shops, so you can see where to sell without going in.
+  updateShopTags() {
+    for (const id in this.shopTags) {
+      const t = this.shopTags[id];
+      let n = 0, sum = 0;
+      for (const it of G.s.cargo) { const v = shopOffer(id, it); if (v) { n++; sum += v; } }
+      const hot = G.s.rumor?.shop === id;
+      const text = n ? `Buys ${n} of yours · ~$${sum.toLocaleString()}${hot ? ' 🔥' : ''}` : '';
+      if (text === t.text) continue;
+      t.text = text;
+      if (t.sprite) { this.scene.remove(t.sprite); t.sprite.material.map.dispose(); t.sprite = null; }
+      if (!text) continue;
+      t.sprite = label(text, { height: 1.3, bg: hot ? 'rgba(170,60,20,0.88)' : 'rgba(30,90,40,0.88)' });
+      t.sprite.position.set(t.x, 9.5, t.z);
+      this.scene.add(t.sprite);
+    }
+  }
+
   // Where you were before an encounter, so we can put you back.
   snapshot() { return { inCar: this.inCar, x: this.player.x, z: this.player.z, yaw: this.player.yaw, pitch: this.player.pitch }; }
   restore(snap) {
@@ -407,6 +426,7 @@ export class Overworld {
     this.ownShopCollider.off = !owned;
     this.setVehicle();
     if (this._yardKey !== this.yardKey()) this.buildYardSales();
+    this.updateShopTags();
     // show cargo as little crates on the roof / bed
     if (this.cargoGroup) {
       this.cargoGroup.clear();

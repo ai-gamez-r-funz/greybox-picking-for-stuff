@@ -14,6 +14,7 @@ import {
 import { PERSONAS, DINERS } from './data.js';
 import { registerMinigames } from './minigames.js';
 import { destinations, destById, missions, setWaypoint, currentTarget } from './nav.js';
+import { SET, saveSettings } from './settings.js';
 
 const $ = s => document.querySelector(s);
 function h(tag, attrs = {}, ...kids) {
@@ -66,7 +67,10 @@ export function updateHUD() {
   $('#goal').textContent = 'Goal: ' + goalHint();
 }
 export function setRegion(t) { const r = $('#region'); if (r.textContent !== t) r.textContent = t; }
-export function setPrompt(t) { const p = $('#prompt'); if (p.textContent !== t) { p.textContent = t; p.style.display = t ? 'block' : 'none'; } }
+const TOUCH_NAMES = { '[E]': '[Use]', '[B]': '[Offer]', '[T]': '[Pile]', '[LMB]': '[Throw]', '[Space]': '[Brake]', '[M]': '[Map]' };
+export function setPrompt(t) {
+  if (t && document.body.classList.contains('touch')) t = t.replace(/\[(E|B|T|LMB|Space|M)\]/g, m => TOUCH_NAMES[m]);
+  const p = $('#prompt'); if (p.textContent !== t) { p.textContent = t; p.style.display = t ? 'block' : 'none'; } }
 export function setInfo(info) {
   const el = $('#info');
   if (!info) { el.style.display = 'none'; el._key = null; return; }
@@ -199,7 +203,18 @@ PANELS.shop = (id) => {
       G.s.rumor?.shop === id ? h('p', { class: 'tip' }, `Rumor is true - ${sh.owner} is hunting for ${catName(G.s.rumor.cat)} today!`) : null,
       h('h3', {}, 'Your stuff'),
       rows.length ? rows : h('p', { class: 'dim' }, 'You have nothing to sell. Go pick something!'),
-      sellable.length > 1 ? btn(`Sell all ${sellable.length} items they want`, () => { for (const [it] of sellable) sellToShop(id, it.uid); }, { cls: 'primary' }) : null,
+      sellable.length ? h('div', {},
+        btn(`Sell everything they want (${sellable.length}) for ${fmt(sellable.reduce((t, [it]) => t + shopOffer(id, it), 0))}`, () => {
+          const n = sellable.length, total = sellable.reduce((t, [it]) => t + shopOffer(id, it), 0);
+          for (const [it] of sellable) sellToShop(id, it.uid, true);
+          toast(`Sold ${n} item${n > 1 ? 's' : ''} to ${sh.name} for ${fmt(total)}`, 'good');
+        }, { cls: 'primary' }),
+        sellable.some(([, w]) => w === 'car') && sellable.some(([, w]) => w === 'garage') ? btn('Sell just the vehicle load', () => {
+          const car = sellable.filter(([, w]) => w === 'car'), total = car.reduce((t, [it]) => t + shopOffer(id, it), 0);
+          for (const [it] of car) sellToShop(id, it.uid, true);
+          toast(`Sold ${car.length} item${car.length > 1 ? 's' : ''} for ${fmt(total)}`, 'good');
+        }) : null,
+        sellable.some(([it]) => wantedBy(it)) ? h('p', { class: 'wanted' }, '★ Some of these are wanted on the collectors\' board - they pay more there.') : null) : null,
     ],
   };
 };
@@ -248,10 +263,27 @@ PANELS.home = () => {
   };
 };
 
-PANELS.report = (lines) => ({
-  title: `Good morning - Day ${G.s.day}`,
-  content: [h('ul', {}, ...lines.map(l => h('li', {}, l))), h('p', {}, `Cash: ${fmt(G.s.money)}`), btn('Start the day', closePanel, { cls: 'primary' })],
-});
+PANELS.report = (lines) => {
+  const d = G.s.lastSummary;
+  const stat = (label, value, cls = '') => h('div', { class: 'stat' }, h('div', { class: 'dim' }, label), h('b', { class: cls }, value));
+  return {
+    title: `Good morning - Day ${G.s.day}`,
+    content: [
+      d ? [h('h3', {}, `Day ${d.day} in review`),
+        h('div', { class: 'stats' },
+          stat('Net cash', `${d.net >= 0 ? '+' : ''}${fmt(d.net)}`, d.net >= 0 ? 'good' : 'bad'),
+          stat('Sold', `${d.sold} for ${fmt(d.earned)}`),
+          stat('Bought', `${d.bought} for ${fmt(d.spent)}`),
+          stat('Best flip', d.best ? `${d.best.name} (${d.best.profit >= 0 ? '+' : ''}${fmt(d.best.profit)})` : '-'),
+          stat('Driven', `${d.km.toFixed(1)} km`),
+          stat('New catalog finds', String(d.newFinds)),
+          stat('Detours', `${d.encounters} (diners, yard sales, cops...)`),
+          d.levels ? stat('Levels gained', String(d.levels), 'good') : null)] : null,
+      h('h3', {}, 'Overnight'),
+      h('ul', {}, ...lines.map(l => h('li', {}, l))),
+      h('p', {}, `Cash: ${fmt(G.s.money)}`), btn('Start the day', closePanel, { cls: 'primary' })],
+  };
+};
 
 PANELS.skills = () => ({
   title: `Skills - ${G.s.skillPoints} point${G.s.skillPoints === 1 ? '' : 's'} to spend`,
@@ -771,8 +803,28 @@ PANELS.customer = ({ c, floor }) => {
 
 PANELS.help = () => ({
   title: 'How to pick',
-  content: [h('div', { html: HELP_HTML }), btn('Got it', closePanel, { cls: 'primary' })],
+  content: [h('div', { html: HELP_HTML }), btn('Got it', closePanel, { cls: 'primary' }), btn('Settings (O)', () => showPanel('settings'))],
 });
+
+PANELS.settings = () => {
+  const set = (k, v) => { SET[k] = v; saveSettings(); rerender(); };
+  const choice = (k, opts) => h('span', {}, ...opts.map(([v, label]) => btn(label, () => set(k, v), { cls: SET[k] === v ? 'primary' : '' })));
+  const row = (label, ctl, note) => h('div', { class: 'row' }, h('div', { class: 'grow' }, h('b', {}, label), note ? h('div', { class: 'dim' }, note) : null), ctl);
+  const sens = h('b', {}, `${SET.sens.toFixed(2)}x`);
+  return {
+    title: 'Settings',
+    content: [
+      row('Look sensitivity', h('span', {}, sens, ' ', h('input', { type: 'range', min: 0.25, max: 3, step: 0.05, value: SET.sens,
+        oninput: e => { SET.sens = +e.target.value; sens.textContent = `${SET.sens.toFixed(2)}x`; saveSettings(); } }))),
+      row('Invert look up/down', choice('invertY', [[false, 'Off'], [true, 'On']])),
+      row('Minimap', choice('minimap', [['off', 'Off'], ['normal', 'Normal'], ['large', 'Large']])),
+      row('Remember spotted finds', choice('highlightSpotted', [[false, 'Off'], [true, 'On']]), 'Finds you\'ve already sparkled past keep a dim marker, even out of range.'),
+      row('Finds-left counter', choice('findCounter', [[false, 'Off'], [true, 'On']]), 'Shows how many finds are left in a building (crated ones count).'),
+      row('Touch controls', choice('touch', [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']]), 'Auto turns them on for phones and tablets. Press Apply to reload with the change.'),
+      h('div', {}, btn('Apply touch change (reload)', () => location.reload()), btn('Done', closePanel, { cls: 'primary' })),
+    ],
+  };
+};
 
 registerMinigames(PANELS, { h, btn, chip, rerender: () => rerender(), closePanel: () => closePanel(), showPanel: (k, a) => showPanel(k, a), state: () => current, toast: (m, c) => toast(m, c) });
 
@@ -787,8 +839,9 @@ export const HELP_HTML = `
 <tr><td>F</td><td>Flashlight (indoors)</td></tr>
 <tr><td>Shift / Space</td><td>Sprint / jump · boost / handbrake when driving</td></tr>
 <tr><td>M · N</td><td>Map (fast travel, click to track) · Missions &amp; waypoints</td></tr>
-<tr><td>I · K · J</td><td>Inventory · Skills · Journal</td></tr>
+<tr><td>I · K · J · O</td><td>Inventory · Skills · Journal · Settings</td></tr>
 <tr><td>H · Esc</td><td>This help · close menus</td></tr>
+<tr><td>Phone / tablet</td><td>Left stick moves, drag anywhere to look, buttons on the right (turn on in Settings if they don't appear)</td></tr>
 </table>
 <p><b>Sparkles</b> mark finds within your Picker's Eye range - even through piles. Look at a find to see its estimated value: your Appraisal skill narrows the range. Owners' asking prices vary - sometimes a steal, sometimes a rip-off.</p>
 <p>Each town shop buys certain categories. Check the rumor at the Hangout for today's hot demand, and the <b>wanted board</b> there for collectors paying a premium.</p>

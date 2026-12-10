@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { SHOPS, SHOP_BY_ID, LOCATIONS, LOCATION_BY_ID, TOWN, DINERS, BAR, CATEGORIES, FIND_BY_ID, OWN_SHOP } from './data.js';
 import { G, save, events, fmt, shopOffer, wantedBy, requestLabel } from './state.js';
+import { SET } from './settings.js';
 
 let ow = null; // the Overworld
 export function initNav(overworld) { ow = overworld; }
@@ -106,7 +107,11 @@ export function updateNav(dt, camera, mode, here) {
   const t = currentTarget();
   const el = navEl(), cv = mm();
   const world = mode === 'world';
-  if (cv) cv.style.display = world ? 'block' : 'none';
+  if (cv) {
+    cv.style.display = world && SET.minimap !== 'off' ? 'block' : 'none';
+    const px = SET.minimap === 'large' ? '280px' : '200px';
+    if (cv.style.width !== px) { cv.style.width = cv.style.height = px; }
+  }
   if (!beacon && ow) {
     beacon = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 120, 12, 1, true),
       new THREE.MeshBasicMaterial({ color: 0xffd040, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide }));
@@ -126,7 +131,7 @@ export function updateNav(dt, camera, mode, here) {
       <span><b>${t.label}</b> · ${dist < 1000 ? Math.round(dist) + ' m' : (dist / 1000).toFixed(1) + ' km'}${t.explicit ? '' : ' <span class="dim">(goal)</span>'}</span>`;
   }
   mmT += dt;
-  if (world && cv && mmT > 0.1) { mmT = 0; drawMinimap(cv, t); }
+  if (world && cv && SET.minimap !== 'off' && mmT > 0.1) { mmT = 0; drawMinimap(cv, t); }
 }
 
 function drawMinimap(cv, t) {
