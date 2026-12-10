@@ -4,6 +4,7 @@ import { BUILDING_BY_ID, LOCATION_BY_ID } from './data.js';
 import { Overworld } from './overworld.js';
 import { Interior } from './interior.js';
 import { ShopFloor } from './shopfloor.js';
+import { EncounterScene, makeEncounter } from './encounters.js';
 import { TOWN } from './data.js';
 import * as UI from './ui.js';
 import * as ST from './state.js';
@@ -34,6 +35,7 @@ const game = {
   playerPos: () => game.mode === 'world'
     ? { x: overworld.focusX ?? overworld.player.x, z: overworld.focusZ ?? overworld.player.z }
     : game.mode === 'shop' ? { x: TOWN.ownShop[0], z: TOWN.ownShop[1] }
+    : game.mode === 'encounter' ? { x: game.ret.x, z: game.ret.z }
     : (() => { const p = LOCATION_BY_ID[BUILDING_BY_ID[game.building].loc].pos; return { x: p[0], z: p[1] }; })(),
   fastTravel: where => fade(() => overworld.teleport(where)),
 };
@@ -62,7 +64,26 @@ const overworld = new Overworld(camera, {
   }),
   toast,
   bump: () => {},
+  encounter: (kind, arg) => startEncounter(kind, arg),
+  pulledOver: () => {
+    toast('🚨 WOOP WOOP! Pull over!', 'bad');
+    overworld.car.speed = 0;
+    setTimeout(() => startEncounter('police'), 500);
+  },
 });
+function startEncounter(kind, arg) {
+  const def = makeEncounter(kind, arg);
+  if (!def) return;
+  if (typeof def === 'string') { toast(def); return; }
+  if (isOpen()) closePanel();
+  input.keys.clear();
+  game.ret = overworld.snapshot();
+  fade(() => {
+    game.mode = 'encounter'; game.enc = def;
+    encounter.start(def);
+    def.onEnter?.(encounter);
+  });
+}
 const shopFloor = new ShopFloor(camera, {
   exit: () => fade(() => { shopFloor.dispose(); overworld.placeAtShopDoor(); game.mode = 'world'; }),
   openPanel: (k, a) => showPanel(k, a),
@@ -79,7 +100,21 @@ const interior = new Interior(camera, {
   toast,
   info: setInfo,
 });
-game.overworld = overworld; game.interior = interior; game.shopFloor = shopFloor;
+const encounter = new EncounterScene(camera, {
+  exit: () => fade(() => {
+    encounter.dispose();
+    overworld.restore(game.ret);
+    game.mode = 'world'; game.enc = null;
+    setInfo(null);
+  }),
+  openDeal: d => showPanel('deal', d),
+  openPanel: (k, a) => showPanel(k, a),
+  toast,
+  info: setInfo,
+});
+game.overworld = overworld; game.interior = interior; game.shopFloor = shopFloor; game.encounter = encounter;
+game.startEncounter = startEncounter;
+const scene3d = () => game.mode === 'interior' ? interior : game.mode === 'encounter' ? encounter : null;
 initUI(game);
 checkMilestones();
 
@@ -98,10 +133,10 @@ addEventListener('keydown', e => {
   input.keys.add(e.code); input.pressed.add(e.code);
   const world = game.mode === 'world';
   switch (e.code) {
-    case 'KeyE': (world ? overworld : game.mode === 'shop' ? shopFloor : interior).interact(); break;
-    case 'KeyB': if (game.mode === 'interior') interior.offer(); break;
-    case 'KeyT': if (game.mode === 'interior') interior.togglePile(); break;
-    case 'KeyF': if (game.mode === 'interior') interior.toggleFlash(); break;
+    case 'KeyE': (world ? overworld : game.mode === 'shop' ? shopFloor : scene3d()).interact(); break;
+    case 'KeyB': scene3d()?.offer(); break;
+    case 'KeyT': scene3d()?.togglePile(); break;
+    case 'KeyF': scene3d()?.toggleFlash(); break;
     case 'KeyM': showPanel('map'); break;
     case 'KeyI': case 'Tab': showPanel('inventory'); break;
     case 'KeyK': showPanel('skills'); break;
@@ -118,7 +153,7 @@ canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('mousedown', e => {
   if (isOpen()) return;
   if (e.button === 2) { rmb = true; return; }
-  if (e.button === 0 && document.pointerLockElement === canvas && game.mode === 'interior') interior.primary();
+  if (e.button === 0 && document.pointerLockElement === canvas) scene3d()?.primary();
 });
 addEventListener('mouseup', e => { if (e.button === 2) rmb = false; });
 addEventListener('mousemove', e => {
@@ -145,6 +180,11 @@ function frame(t) {
     setRegion('Your Picks Emporium');
     setPrompt(isOpen() ? '' : shopFloor.prompt());
     renderer.render(shopFloor.scene, camera);
+  } else if (game.mode === 'encounter') {
+    encounter.update(dt, inp);
+    setRegion(game.enc.title);
+    setPrompt(isOpen() ? '' : encounter.prompt());
+    renderer.render(encounter.scene, camera);
   } else {
     interior.update(dt, inp);
     const B = BUILDING_BY_ID[game.building];

@@ -9,8 +9,10 @@ import {
   tellFor, getMem, setMem, wantedBy, requestLabel, requestPrice, requestMatches, fulfillRequest, refreshRequests,
   benchSlots, restoreCost, restoreChance, restorePreview, canRestore, startRestore, shopOffer, sellToShop, haggleShop, sleep, ensureDemand,
   buyUpgrade, buyOwnShop, shopPrice, sellChance, spendSkill, unlockLocation, milestone, checkMilestones, netWorth, resetSave,
-  liftLimit,
+  liftLimit, acceptChanceP, activeBuffs,
 } from './state.js';
+import { PERSONAS, DINERS } from './data.js';
+import { registerMinigames } from './minigames.js';
 
 const $ = s => document.querySelector(s);
 function h(tag, attrs = {}, ...kids) {
@@ -58,7 +60,8 @@ export function updateHUD() {
     <div class="xpbar"><div style="width:${(s.xp / need * 100).toFixed(1)}%"></div></div>
     <div>${vehicle().name}: ${cargoUsed()}/${cargoCap()} cargo</div>
     ${s.partner ? '<div class="partner">Partner: Frankie</div>' : ''}
-    ${s.pendingGas > 1 ? `<div class="dim">Gas owed: ${fmt(s.pendingGas)}</div>` : ''}`;
+    ${s.pendingGas > 1 ? `<div class="dim">Gas owed: ${fmt(s.pendingGas)}</div>` : ''}
+    ${activeBuffs().map(b => `<div class="buff">${b.name}: +${b.amount} ${b.skill}</div>`).join('')}`;
   $('#goal').textContent = 'Goal: ' + goalHint();
 }
 export function setRegion(t) { const r = $('#region'); if (r.textContent !== t) r.textContent = t; }
@@ -70,6 +73,21 @@ export function setInfo(info) {
   if (el._key === key) return;
   el._key = key;
   el.style.display = 'block';
+  if (info.good) {
+    el.innerHTML = `
+    <div class="iname">${info.name}</div>
+    ${info.cat ? `<div><span class="chip" style="background:${info.color}">${info.cat}</span>${info.rarity ? ` <span class="rar" style="color:${info.rarity.color}">${info.rarity.name}</span>` : ''}</div>` : ''}
+    <div class="dim" style="margin:4px 0">${info.desc || ''}</div>
+    <table>
+      ${info.est ? `<tr><td>Est. value</td><td><b>${info.est}</b></td></tr>` : ''}
+      <tr><td>${info.owner || 'Seller'} asks</td><td><b class="ask">${info.ask}</b></td></tr>
+    </table>
+    ${info.note ? `<div class="bad">${info.note}</div>` : ''}
+    ${info.wanted ? `<div class="wanted">★ WANTED: ${info.wanted}</div>` : ''}
+    ${info.inPile ? '<div class="good">In your pile</div>' : ''}
+    ${info.pile ? `<div class="dim">${info.pile}</div>` : ''}`;
+    return;
+  }
   el.innerHTML = `
     <div class="iname">${info.name}</div>
     <div><span class="chip" style="background:${info.color}">${info.cat}</span>
@@ -248,14 +266,20 @@ PANELS.skills = () => ({
 PANELS.dealer = () => ({
   title: "Bud's Motors & Supply",
   content: [
-    h('p', {}, `"Howdy! Need gear or wheels?" Current ride: ${vehicle().name} (${cargoCap()} cargo, max item size ${vehicle().maxSize}u).`),
+    h('p', {}, `"Howdy! Need gear or wheels? Everything's negotiable." Current ride: ${vehicle().name} (${cargoCap()} cargo, max item size ${vehicle().maxSize}u).`),
     ...UPGRADES.map(u => {
       const owned = G.s.upgrades[u.id];
       const locked = u.needs === 'partner' && !G.s.partner;
       return h('div', { class: 'row' },
         h('div', { class: 'grow' }, h('b', {}, u.name), ' ', h('span', { class: 'dim' }, u.desc)),
         owned ? h('span', { class: 'good' }, 'Owned') :
-          btn(locked ? 'Need partner' : `Buy ${fmt(u.cost)}`, () => { const err = buyUpgrade(u.id); toast(err || `Bought ${u.name}!`, err ? 'bad' : 'good'); }, { disabled: locked || G.s.money < u.cost, cls: 'primary' }));
+          btn(locked ? 'Need partner' : `Haggle (asks ${fmt(u.cost)})`, () => showPanel('deal', {
+            who: 'Bud', P: PERSONAS.horsetrader, title: `Bud's lot: ${u.name}`,
+            goods: [{ name: u.name, desc: u.desc, ask: u.cost }],
+            greeting: `"${u.name}? Fine choice. ${fmt(u.cost)} and she's yours."`,
+            onBought: price => { const err = buyUpgrade(u.id, price); toast(err || `Bought ${u.name} for ${fmt(price)}!`, err ? 'bad' : 'good'); },
+            back: () => showPanel('dealer'), selfPay: true,
+          }), { disabled: locked || G.s.money < u.cost * 0.5, cls: 'primary' }));
     }),
   ],
 });
@@ -389,58 +413,90 @@ PANELS.haggle = ({ items, onBought }) => {
   return { title: bundle ? `Bundle offer (${n} items)` : 'Make an offer', content };
 };
 
-PANELS.hangout = () => {
-  const s = G.s;
-  ensureDemand();
-  const pick = id => HANGOUT_PICKERS.find(p => p.id === id);
-  const cards = [];
-  const card = (p, ...body) => cards.push(h('div', { class: 'card' }, h('h3', {}, p.name), h('p', { class: 'dim' }, p.blurb), ...body));
-  const tipBtn = (label, cost, lvl, locId, who) => {
-    if (s.unlockedLocs.includes(locId)) return h('p', { class: 'good' }, `✓ ${LOCATION_BY_ID[locId].name} unlocked`);
-    const ok = s.level >= lvl && s.money >= cost;
-    return btn(`${label} (${fmt(cost)}${lvl > 1 ? `, Lv ${lvl}` : ''})`, () => {
-      s.money -= cost; unlockLocation(locId, `tip from ${who}`);
-    }, { disabled: !ok, cls: 'primary' });
-  };
-  card(pick('dusty'),
-    h('p', { class: 'npc' }, `"Heard ${SHOP_BY_ID[s.rumor.shop].name} is paying top dollar for ${catName(s.rumor.cat)} today."`),
-    tipBtn("Buy Dusty's tip on a salvage yard", 100, 2, 'salvage', 'Dusty Dave'),
-    h('p', { class: 'dim' }, [`"Always check under the tarps."`, `"Lowball too hard and they'll stop selling to ya."`, `"The good stuff's usually buried. Dig."`, `"Strength matters - can't buy what you can't dig out."`][s.day % 4]));
-  if (s.level >= 3) {
-    const lessons = s.hangout.margeLesson;
-    card(pick('marge'),
-      tipBtn("Buy Marge's tip on a drive-in", 400, 4, 'drivein', 'Marge'),
-      lessons ? h('p', { class: 'good' }, '✓ Haggling lesson taken') :
-        btn('Haggling lesson: +1 Haggling ($1,000)', () => {
-          s.money -= 1000; s.skills.haggle = Math.min(SKILL_MAX, s.skills.haggle + 1); s.hangout.margeLesson = true;
-          toast('Marge: "Never say the first number, sugar."', 'good'); save(); events.change();
-        }, { disabled: s.money < 1000 }));
-  } else cards.push(h('div', { class: 'card dim' }, 'An empty booth. (More pickers show up as your reputation grows.)'));
-  const frankieHere = s.partner || (s.level >= 6 && s.money >= 5000) || s.hangout.metFrankie;
-  if (frankieHere) {
-    s.hangout.metFrankie = true;
-    card(pick('frankie'),
-      s.partner
-        ? [h('p', { class: 'good' }, '✓ Partners! Frankie helps you lift huge finds.'),
-          h('p', { class: 'npc' }, s.upgrades.pickup ? (s.shop ? '"Look at us, shop owners!"' : `"Ever think about our own shop? The old hardware store's for sale. Bank wants Lv ${OWN_SHOP.reqLevel}."`) : '"We need a truck. Bud\'s got a pickup on the lot."')]
-        : [h('p', { class: 'npc' }, '"I\'ve seen you around. You\'ve got an eye. Wanna team up? Two of us can haul the big stuff - jukeboxes, gas pumps, motorcycles. And I know a Colonel..."'),
-          btn('Form partnership ($2,500 buy-in, needs Lv 6)', () => {
-            s.money -= 2500; s.partner = true; milestone('partner');
-            toast('Frankie: "Partners! Let\'s go dig up some legends."', 'gold');
-            unlockLocation('compound', 'Frankie knows the Colonel');
-            save(); events.change();
-          }, { cls: 'primary', disabled: s.level < 6 || s.money < 2500 })]);
-  } else cards.push(h('div', { class: 'card dim' }, 'Somebody\'s been asking around about a partner who\'s Lv 6 with $5,000 cash...'));
-  if (s.level >= 8 || s.shop) {
-    card(pick('pete'),
-      h('p', { class: 'npc' }, '"Back in my day we picked with a mule and a flashlight. You kids have it easy."'),
-      tipBtn("Pete's tip: Vandermeer's warehouse", 3000, 10, 'warehouse', 'Old Pete'));
+// Deal: the universal "pick it, then haggle" screen for anything that isn't a barn find -
+// diner menus, the bar, a cop's trunk, yard sales, hangout tips, minigame prizes, Bud's lot.
+// d = { who, P (persona), title, goods: [{ name, desc, ask, item? }], greeting, onBought(price) (cash is already
+//       taken unless selfPay), onRefuse(), refuseMsg, mustSettle (no walking away), back(), memKey }
+const dealMem = {};
+PANELS.deal = (d) => {
+  const P = d.P, n = d.goods.length;
+  const disc = n > 1 ? Math.min(0.15, 0.05 * (n - 1)) + P.bundleDisc : 0;
+  const full = Math.round(d.goods.reduce((t, g) => t + g.ask, 0) * (1 - disc));
+  const mk = d.memKey && `${d.memKey}:${d.goods.map(g => g.name).sort().join('+')}:${G.s.day}`;
+  const mem = mk && dealMem[mk];
+  if (mem && !current.state) current.state = { ...mem, offer: null, done: mem.patience <= 0, msg: mem.patience <= 0 ? '"I said we\'re done."' : `"Back again? ${fmt(mem.ask)}, like I said."` };
+  const st = current.state ||= { ask: full, patience: P.patience, offer: null, done: false, bluffed: false,
+    msg: d.greeting || (n > 1 ? `"All ${n}? Call it ${fmt(full)}."` : `"${fmt(full)}, and that's a fair price."`) };
+  const title = d.title || (n > 1 ? `Bundle with ${d.who} (${n})` : `Deal with ${d.who}`);
+  const leave = () => { remember(); d.back ? d.back() : closePanel(); };
+  const remember = () => { if (mk && !st.paid) dealMem[mk] = { ask: st.ask, patience: st.patience, bluffed: st.bluffed }; };
+  const content = [
+    h('p', { class: 'dim' }, `${d.who} · ${P.name}: ${P.desc}`),
+    ...d.goods.map(g => {
+      const f = g.item && FIND_BY_ID[g.item.findId];
+      const e = g.item && estimate(g.item);
+      return h('div', { class: 'row' }, h('div', { class: 'grow' }, h('b', {}, g.name), ' ', f ? chip(f.cat) : null, h('div', { class: 'dim' }, g.desc || '')),
+        h('span', { class: 'dim' }, `${e ? `est ${fmt(e.lo)}-${fmt(e.hi)} · ` : ''}ask ${fmt(g.ask)}`));
+    }),
+    n > 1 ? h('p', { class: 'dim' }, `Bundle discount ${Math.round(disc * 100)}%`) : null,
+  ];
+  if (full <= 0) {
+    content.push(h('p', { class: 'npc' }, st.msg));
+    if (st.done) content.push(btn('Done', leave, { cls: 'primary' }));
+    else content.push(btn('Take it (on the house)', () => { st.done = true; st.msg = '"Enjoy."'; d.onBought(0); if (current?.arg === d) rerender(); }, { cls: 'primary' }));
+    return { title, content };
   }
-  return { title: "Pickers' Hangout Diner", content: [
-    h('p', {}, 'Coffee\'s burnt, pie\'s great, and every picker in the county comes through here.'),
-    h('div', { class: 'row' }, h('div', { class: 'grow' }, h('b', {}, 'Collectors\' wanted board'), h('div', { class: 'dim' }, s.requests.map(r => `${requestLabel(r)} (x${r.mult})`).join(' · '))),
-      btn(`View board (${s.requests.length})`, () => showPanel('requests'), { cls: 'primary' })),
-    h('div', { class: 'cards' }, cards)], wide: true };
+  content.push(h('p', {}, `${d.who} wants `, h('b', { class: 'ask' }, fmt(st.ask)), '. Patience: ', '●'.repeat(Math.max(0, st.patience)) + '○'.repeat(Math.max(0, P.patience - st.patience))));
+  if (st.msg) content.push(h('p', { class: 'npc' }, st.msg));
+  if (st.done) { content.push(btn(d.mustSettle ? 'Back on the road' : 'Done', leave, { cls: 'primary' })); return { title, content }; }
+  if (st.offer == null) st.offer = Math.max(1, Math.round(st.ask * 0.75));
+  const step = st.ask >= 200 ? 5 : 1;
+  const val = h('b', {}, fmt(st.offer));
+  const chance = h('span', { class: 'dim' });
+  const upd = () => { val.textContent = fmt(st.offer); const c = acceptChanceP(P, st.offer, st.ask); chance.textContent = ` (gut feeling: ${c > 0.85 ? 'sure thing' : c > 0.55 ? 'likely' : c > 0.25 ? 'maybe' : c > 0 ? 'long shot' : 'no way'})`; };
+  const slider = h('input', { type: 'range', min: Math.max(1, Math.round(st.ask * 0.3)), max: st.ask, step, value: st.offer, oninput: e => { st.offer = +e.target.value; upd(); } });
+  upd();
+  const buy = price => {
+    if (G.s.money < price) { st.msg = `"You don't have that kind of cash, friend."`; rerender(); return; }
+    st.done = true; st.paid = true; if (mk) delete dealMem[mk];
+    if (!d.selfPay) G.s.money -= price;
+    st.msg = `"${['Pleasure doing business.', 'Deal.', 'Sold!', 'Done and done.'][Math.floor(Math.random() * 4)]}" - paid ${fmt(price)}.`;
+    d.onBought(price);
+    if (current?.arg === d) rerender();
+  };
+  const lose = (k = 1) => {
+    st.patience -= k;
+    if (st.patience <= 0) { st.done = true; st.msg = d.refuseMsg || `"That's it, we're done here."`; d.onRefuse?.(); }
+    remember();
+  };
+  content.push(
+    h('div', { class: 'slider' }, 'Your offer: ', val, chance, slider),
+    h('div', {},
+      btn('Make offer', () => {
+        if (st.offer >= st.ask) return buy(st.ask);
+        if (Math.random() < acceptChanceP(P, st.offer, st.ask)) return buy(st.offer);
+        lose(P.firm && st.offer < st.ask * 0.7 ? 2 : 1);
+        if (!st.done) {
+          st.ask = Math.min(st.ask, Math.max(st.offer + step, Math.round(st.ask - (st.ask - st.offer) * P.move)));
+          st.msg = st.offer < st.ask * 0.5 ? `"Don't insult me. ${fmt(st.ask)}."` : `"Can't do that. ${fmt(st.ask)}."`;
+          st.offer = Math.min(st.offer, st.ask);
+        }
+        remember(); rerender();
+      }, { cls: 'primary' }),
+      btn(`Pay ${fmt(st.ask)}`, () => buy(st.ask)),
+      d.mustSettle ? null : btn('Walk away (bluff)', () => {
+        if (!st.bluffed && Math.random() < P.bluff * (0.6 + st.offer / st.ask * 0.4)) {
+          st.bluffed = true;
+          st.ask = Math.max(st.offer, Math.round(st.offer + (st.ask - st.offer) * 0.35));
+          st.offer = st.ask;
+          st.msg = `"Hey, hey - come back. ${fmt(st.ask)}, final."`;
+        } else { st.bluffed = true; st.done = true; st.msg = '"Suit yourself."'; }
+        remember(); rerender();
+      }, { disabled: st.bluffed }),
+      d.mustSettle ? null : btn('Leave it', leave)),
+    h('p', { class: 'dim' }, `Cash: ${fmt(G.s.money)}`),
+  );
+  return { title, content };
 };
 
 PANELS.ownshop = () => {
@@ -518,6 +574,10 @@ PANELS.map = () => {
     ctx.fillStyle = un ? '#e8c060' : '#555'; ctx.beginPath(); ctx.arc(x, y, 12, 0, 7); ctx.fill();
     ctx.fillStyle = un ? '#fff' : '#aaa'; ctx.fillText(un ? L.name : '???', x, y - 17);
   }
+  ctx.font = 'bold 11px sans-serif';
+  for (const D of DINERS) { const r = game.overworld.roadSpot(D.road, D.t, D.side * 18); const [x, y] = toC(r.x, r.z); ctx.fillStyle = '#c04040'; ctx.fillRect(x - 5, y - 5, 10, 10); }
+  for (const y0 of game.overworld.yardSites()) { const [x, y] = toC(y0.x, y0.z); ctx.fillStyle = '#ffd040'; ctx.beginPath(); ctx.moveTo(x, y - 6); ctx.lineTo(x + 6, y + 5); ctx.lineTo(x - 6, y + 5); ctx.fill(); }
+  ctx.font = 'bold 13px sans-serif';
   const p = game.playerPos();
   if (p) { const [x, y] = toC(p.x, p.z); ctx.fillStyle = '#ff3030'; ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.fill(); }
   const canTravel = game.mode === 'world';
@@ -534,6 +594,13 @@ PANELS.map = () => {
       h('div', { class: 'grow' }, h('b', {}, un ? L.name : '??? (locked)'), h('div', { class: 'dim' }, un ? `Owner: ${L.owner} · ${relLevelName(getRel(L.id))} · Tier ${L.tier} · ${Object.keys(L.cats).map(catName).join(', ')}` : L.unlock.hint)),
       un ? btn(`Fast travel (gas ${fmt(cost)})`, go, { disabled: !canTravel }) : null));
   }
+  for (const D of DINERS) {
+    const r = game.overworld.roadSpot(D.road, D.t, 0);
+    const [cost, go] = travel({ x: r.x, z: r.z, heading: Math.atan2(LOCATION_BY_ID[D.road].pos[0] - r.x, LOCATION_BY_ID[D.road].pos[1] - r.z) }, r.x, r.z);
+    rows.push(h('div', { class: 'row' }, h('div', { class: 'grow' }, h('b', {}, `☕ ${D.name}`), h('div', { class: 'dim' }, `Diner · gossip about ${D.area.map(id => LOCATION_BY_ID[id].name).join(' & ')}`)),
+      btn(`Fast travel (gas ${fmt(cost)})`, go, { disabled: !canTravel })));
+  }
+  rows.push(h('p', { class: 'dim' }, '▲ yellow triangles: today\'s yard sales. ■ red squares: roadside diners. The Rusty Nail bar is at the east end of Main St.'));
   return { title: 'County Map', wide: true, content: [h('div', { class: 'cols' }, cv, h('div', {}, ...rows, canTravel ? null : h('p', { class: 'dim' }, 'Leave the building to travel.')))] };
 };
 
@@ -562,6 +629,8 @@ PANELS.journal = () => {
           h('div', {}, `Net worth: ${fmt(netWorth())} · Days: ${s.day} · Driven: ${s.stats.km.toFixed(1)} km`),
           h('div', {}, `Bought ${s.stats.bought} (${fmt(s.stats.spent)}) · Sold ${s.stats.sold} (${fmt(s.stats.earned)})`),
           h('div', {}, `Best flip: ${s.stats.bestSale || '-'}`),
+          h('h3', {}, 'Gossip notebook'),
+          ...(s.notes.length ? s.notes.map(n => h('div', { class: 'row' }, h('span', { class: 'dim' }, `Day ${n.day} · `), n.text)) : [h('div', { class: 'dim' }, 'Buy a coffee at a roadside diner or a drink at the Rusty Nail and the locals start talking.')]),
           h('div', {}, 'Relationships: ', ...LOCATIONS.filter(L => s.unlockedLocs.includes(L.id)).map(L => `${L.owner} ${Math.floor(getRel(L.id))} · `)),
           h('div', { style: 'margin-top:12px' }, btn(current.armed ? 'Really erase everything? Click again' : 'Reset save (start over)', () => { if (current.armed) { resetSave(); location.reload(); } else { current.armed = true; rerender(); } }, { cls: 'danger' }))),
         h('div', {},
@@ -664,6 +733,8 @@ PANELS.help = () => ({
   content: [h('div', { html: HELP_HTML }), btn('Got it', closePanel, { cls: 'primary' })],
 });
 
+registerMinigames(PANELS, { h, btn, chip, rerender: () => rerender(), closePanel: () => closePanel(), showPanel: (k, a) => showPanel(k, a), state: () => current, toast: (m, c) => toast(m, c) });
+
 export const HELP_HTML = `
 <p><b>The loop:</b> drive to a location → search buildings → dig through junk → make offers on finds → drive home → sell to the right shop → level up, unlock more.</p>
 <table class="keys">
@@ -679,4 +750,5 @@ export const HELP_HTML = `
 </table>
 <p><b>Sparkles</b> mark finds within your Picker's Eye range - even through piles. Look at a find to see its estimated value: your Appraisal skill narrows the range. Owners' asking prices vary - sometimes a steal, sometimes a rip-off.</p>
 <p>Each town shop buys certain categories. Check the rumor at the Hangout for today's hot demand, and the <b>wanted board</b> there for collectors paying a premium.</p>
-<p>Owners have personalities: listen to their tells, pile up bundles (T), and try walking away. At home, the <b>workbench</b> restores finds. Once you own a shop, walk in and serve customers at the counter.</p>`;
+<p>Owners have personalities: listen to their tells, pile up bundles (T), and try walking away. At home, the <b>workbench</b> restores finds. Once you own a shop, walk in and serve customers at the counter.</p>
+<p><b>Picker's code:</b> out here your only moves are <i>pick it up</i> and <i>haggle</i>. Roadside <b>diners</b> sell coffee (gossip about the area), pie (owners love it), the special and the paper (yard sale tips) - grab it off the counter and press B. The <b>Rusty Nail</b> bar sells rumors, luck and mystery boxes. <b>Yard sales</b> pop up by the road every day. Speed on the open road and <b>Officer Dale</b> will pull you over: pick something off his evidence table and settle up. The <b>Hangout</b> has tips, a partner, and two tabletop games (Swap Meet Shuffle and the Tinker Table) - first game each day is free.</p>`;

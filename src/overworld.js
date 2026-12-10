@@ -1,7 +1,7 @@
 // Overworld: home town, roads, picking locations. On-foot FPS walker + arcade car.
 import * as THREE from 'three';
-import { SHOPS, LOCATIONS, LOCATION_BY_ID, TOWN, VEHICLES } from './data.js';
-import { G, getRel, relLevelName, chargeGas, vehicle } from './state.js';
+import { SHOPS, LOCATIONS, LOCATION_BY_ID, TOWN, VEHICLES, DINERS, POLICE, BAR, YARD_SELLERS } from './data.js';
+import { G, getRel, relLevelName, chargeGas, vehicle, mulberry32, hashStr } from './state.js';
 import { box, mat, label, signPlane, person, vehicleMesh, tree } from './meshes.js';
 
 const TOWN_EXITS = { W: [-100, 0], E: [100, 0], N: [0, -50], S: [0, 50] };
@@ -31,6 +31,9 @@ export class Overworld {
     this.buildGround();
     this.buildTown();
     for (const L of LOCATIONS) this.buildLocation(L);
+    this.buildDiners();
+    this.yardGroup = new THREE.Group();
+    this.scene.add(this.yardGroup);
     this.buildTrees();
     this.setVehicle();
     this.refresh();
@@ -142,7 +145,10 @@ export class Overworld {
     const home = place(TOWN.home[0], TOWN.home[1], { w: 16, d: 12, h: 5, color: 0xd8d0c0, roof: 'gable', sign: 'HOME', signBg: '#4a6fa5' });
     this.interactables.push({ x: home.doorX, z: home.doorZ, r: 3.5, text: () => 'Go home (sleep, garage, skills)', act: () => this.hooks.openPanel('home') });
     const hang = place(TOWN.hangout[0], TOWN.hangout[1], { w: 20, d: 14, h: 6, color: 0xc8a878, sign: "PICKERS' HANGOUT DINER", signBg: '#8b2b2b' });
-    this.interactables.push({ x: hang.doorX, z: hang.doorZ, r: 3.5, text: () => "Enter the Pickers' Hangout", act: () => this.hooks.openPanel('hangout') });
+    this.interactables.push({ x: hang.doorX, z: hang.doorZ, r: 3.5, text: () => "Enter the Pickers' Hangout", act: () => this.hooks.encounter('hangout') });
+    const bar = place(TOWN.bar[0], TOWN.bar[1], { w: 14, d: 12, h: 5, color: 0x6a4a3a, sign: BAR.name.toUpperCase(), signBg: '#601818' });
+    this.interactables.push({ x: bar.doorX, z: bar.doorZ, r: 3.5, text: () => G.s.banned.bar === G.s.day ? `${BAR.name} (you're cut off today)` : `Enter ${BAR.name}`,
+      act: () => G.s.banned.bar === G.s.day ? this.hooks.toast(`${BAR.bartender}: "You're cut off, pal. Tomorrow."`) : this.hooks.encounter('bar') });
     const deal = place(TOWN.dealer[0], TOWN.dealer[1], { w: 20, d: 14, h: 6, color: 0xa8b8c8, sign: "BUD'S MOTORS & SUPPLY", signBg: '#2b4b8b' });
     this.interactables.push({ x: deal.doorX, z: deal.doorZ, r: 3.5, text: () => "Enter Bud's Motors & Supply", act: () => this.hooks.openPanel('dealer') });
 
@@ -274,6 +280,78 @@ export class Overworld {
     this.locks[L.id] = ring;
   }
 
+  // A point beside the road out to a location: t along the road, `off` metres to one side.
+  roadSpot(locId, t, off) {
+    const [ex, ez] = TOWN_EXITS[LOC_EXIT[locId]], [lx, lz] = LOCATION_BY_ID[locId].pos;
+    const dx = lx - ex, dz = lz - ez, len = Math.hypot(dx, dz);
+    const px = -dz / len, pz = dx / len;
+    const x = ex + dx * t + px * off, z = ez + dz * t + pz * off;
+    return { x, z, face: Math.atan2(px * Math.sign(off), pz * Math.sign(off)) }; // local -z of a building faces the road
+  }
+
+  buildDiners() {
+    for (const D of DINERS) {
+      const { x, z, face } = this.roadSpot(D.road, D.t, D.side * 18);
+      const g = new THREE.Group();
+      this.building(g, { x: 0, z: 0, w: 14, d: 10, h: 5, color: D.color, sign: D.name, signBg: '#7a1a1a' });
+      g.position.set(x, 0, z); g.rotation.y = face;
+      this.scene.add(g);
+      this.addOBB(x, z, 7, 5, face);
+      const fx = -Math.sin(face), fz = -Math.cos(face); // door direction
+      const pole = label(`☕ ${D.name}`, { height: 1.6, bg: 'rgba(120,20,20,0.85)' });
+      pole.position.set(x + fx * 9, 7, z + fz * 9); this.scene.add(pole);
+      this.scene.add(box(0.2, 6, 0.2, 0x555555, x + fx * 9, 3, z + fz * 9));
+      const area = D.area.map(id => LOCATION_BY_ID[id].name).join(' & ');
+      this.interactables.push({ x: x + fx * 6.5, z: z + fz * 6.5, r: 3.5,
+        text: () => G.s.banned[D.id] === G.s.day ? `${D.name} (thrown out for today)` : `Enter ${D.name} (gossip about ${area})`,
+        act: () => G.s.banned[D.id] === G.s.day ? this.hooks.toast(`${D.waitress} flips the sign to CLOSED when she sees you.`) : this.hooks.encounter('diner', D.id) });
+    }
+  }
+
+  // Today's yard sales: two random spots on roads you can drive, plus one from the newspaper classifieds.
+  yardSites() {
+    const rng = mulberry32(hashStr('yards' + G.s.day));
+    const sites = [];
+    const roads = LOCATIONS.filter(L => G.s.unlockedLocs.includes(L.id));
+    for (let i = 0; i < 2; i++) {
+      const L = roads[Math.floor(rng() * roads.length)];
+      sites.push({ id: `y${i}`, locId: L.id, ...this.roadSpot(L.id, 0.15 + rng() * 0.2 + i * 0.4, (rng() < 0.5 ? 1 : -1) * 11) });
+    }
+    const paper = G.s.plays['paper:' + G.s.day];
+    const D = DINERS.find(d => d.id === paper);
+    if (D) sites.push({ id: 'yp', locId: D.road, ...this.roadSpot(D.road, D.t + 0.08, -D.side * 11) });
+    return sites;
+  }
+  buildYardSales() {
+    this.yardGroup.clear();
+    this.interactables = this.interactables.filter(i => !i.yard);
+    for (const site of this.yardSites()) {
+      const g = new THREE.Group();
+      g.position.set(site.x, 0, site.z); g.rotation.y = site.face;
+      g.add(box(2.4, 0.08, 1, 0xd8d0c0, -1.6, 0.8, 1), box(2.4, 0.08, 1, 0xd8d0c0, 1.6, 0.8, 1));
+      for (let k = 0; k < 5; k++) g.add(box(0.3, 0.3, 0.3, [0xd9534f, 0xf0ad4e, 0x5bc0de, 0x8d6e63, 0xab47bc][k], -2.4 + k * 1.2, 1.0, 1));
+      const sign = signPlane('YARD SALE', 2.4, 0.9, '#f8f0d0', '#c02020'); sign.position.set(0, 1.6, -1.2); sign.rotation.y = Math.PI; g.add(sign);
+      g.add(box(0.1, 1.2, 0.1, 0x6b5040, 0, 0.6, -1.15));
+      const p = person(0x9a7a5a); p.position.set(0, 0, 2.2); g.add(p);
+      const tag = label('YARD SALE', { height: 1.2, bg: 'rgba(200,40,40,0.85)' }); tag.position.set(0, 4.5, 0); g.add(tag);
+      this.yardGroup.add(g);
+      const seller = YARD_SELLERS[Math.floor(mulberry32(hashStr('yard' + site.id + G.s.day))() * YARD_SELLERS.length)];
+      this.interactables.push({ yard: true, x: site.x, z: site.z, r: 5,
+        text: () => G.s.banned[site.id] === G.s.day ? `${seller.name}'s yard sale (closed to you)` : `Browse ${seller.name}'s yard sale`,
+        act: () => G.s.banned[site.id] === G.s.day ? this.hooks.toast(`${seller.name}: "Sale's over for you, bud."`) : this.hooks.encounter('yard', site) });
+    }
+    this._yardKey = this.yardKey();
+  }
+  yardKey() { return `${G.s.day}:${G.s.plays['paper:' + G.s.day] || ''}:${G.s.unlockedLocs.length}`; }
+
+  // Where you were before an encounter, so we can put you back.
+  snapshot() { return { inCar: this.inCar, x: this.player.x, z: this.player.z, yaw: this.player.yaw, pitch: this.player.pitch }; }
+  restore(snap) {
+    Object.assign(this.player, { x: snap.x, z: snap.z, yaw: snap.yaw, pitch: snap.pitch });
+    this.car.speed = 0;
+    if (snap.inCar) this.enterCar(); else this.inCar = false;
+  }
+
   buildTrees() {
     const rng = (() => { let a = 1234; return () => { a = (a * 16807) % 2147483647; return a / 2147483647; }; })();
     const nearRoad = (x, z, pad) => this.roads.some(([x1, z1, x2, z2, w]) => {
@@ -294,7 +372,7 @@ export class Overworld {
       const x = (rng() - 0.5) * 2000, z = (rng() - 0.5) * 2000;
       if (Math.abs(x) < 120 && Math.abs(z) < 70) continue;
       if (LOCATIONS.some(L => Math.hypot(x - L.pos[0], z - L.pos[1]) < 62)) continue;
-      if (nearRoad(x, z, 6)) continue;
+      if (nearRoad(x, z, 22)) continue; // keep the verges clear for diners and yard sales
       const s = 0.7 + rng() * 0.8;
       sc.set(s, s, s);
       m.compose(p.set(x, s, z), q, sc); trunks.setMatrixAt(n, m);
@@ -328,6 +406,7 @@ export class Overworld {
     this.ownShopGroup.visible = owned;
     this.ownShopCollider.off = !owned;
     this.setVehicle();
+    if (this._yardKey !== this.yardKey()) this.buildYardSales();
     // show cargo as little crates on the roof / bed
     if (this.cargoGroup) {
       this.cargoGroup.clear();
@@ -343,6 +422,8 @@ export class Overworld {
   teleport(where) {
     if (where === 'town') {
       this.car.x = -70; this.car.z = -8; this.car.heading = Math.PI / 2;
+    } else if (typeof where === 'object') {
+      this.car.x = where.x; this.car.z = where.z; this.car.heading = where.heading || 0;
     } else {
       const L = LOCATION_BY_ID[where];
       const [x, z] = L._toWorld(0, -14);
@@ -498,6 +579,15 @@ export class Overworld {
     if (hit && Math.abs(c.speed) > 12) this.hooks.bump?.();
     const moved = Math.hypot(c.x - ox, c.z - oz);
     chargeGas(moved);
+    // Speed on the open road and you might meet Officer Dale.
+    this.speeding = this.region === 'Open Road' && c.speed > v.speed * 1.05;
+    if (this.speeding && G.s.lastPoliceDay !== G.s.day && G.s.stats.bought > 0) {
+      this.speedT = (this.speedT || 0) + dt;
+      if (Math.random() < POLICE.chancePerSec * dt * Math.min(2, this.speedT / 2)) {
+        G.s.lastPoliceDay = G.s.day; this.speedT = 0;
+        this.hooks.pulledOver?.();
+      }
+    } else this.speedT = 0;
     this.placeCar(steer);
     // chase cam
     const target = new THREE.Vector3(c.x - fx * 10, 4.5, c.z - fz * 10);
@@ -533,7 +623,7 @@ export class Overworld {
     return best;
   }
   prompt() {
-    if (this.inCar) return `Driving ${vehicle().name} - ${Math.round(Math.abs(this.car.speed) * 2.237)} mph   [E] get out   [Space] handbrake   [M] map`;
+    if (this.inCar) return `Driving ${vehicle().name} - ${Math.round(Math.abs(this.car.speed) * 2.237)} mph${this.speeding ? '  🚨 SPEEDING' : ''}   [E] get out   [Space] handbrake   [M] map`;
     const n = this.nearest();
     return n ? `[E] ${n.text()}` : '';
   }

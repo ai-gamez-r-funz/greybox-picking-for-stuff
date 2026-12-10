@@ -61,6 +61,12 @@ export function newState() {
     haggleMem: {},     // deal key -> { day, ask, patience } (owners remember today's haggling)
     requests: [],      // collector wanted board
     workshop: [],      // restoration jobs { item, job, daysLeft }
+    buffs: {},         // id -> { day, name, skill, amount }
+    banned: {},        // place id -> day you got thrown out
+    plays: {},         // minigame id -> day of last free play
+    lastPoliceDay: 0,
+    encounters: 0,
+    notes: [],         // gossip notebook: [{ day, text }]
     log: [],
   };
 }
@@ -81,7 +87,25 @@ export function load() {
 export function resetSave() { try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* ignore */ } G.s = newState(); ensureDemand(); }
 
 // ---------- Derived stats ----------
-export const skill = k => G.s.skills[k] + (k === 'appraise' && G.s.upgrades.lens ? 1 : 0);
+// Skill level including gear and today's buffs (diner pie, bar jukebox, cop's hat...).
+export const skill = k => G.s.skills[k] + (k === 'appraise' && G.s.upgrades.lens ? 1 : 0) + buffAmount(k);
+export function buffAmount(k) {
+  let n = 0;
+  for (const b of Object.values(G.s.buffs || {})) if (b.day === G.s.day && b.skill === k) n += b.amount;
+  return n;
+}
+export function addBuff(id, name, skillKey, amount) {
+  G.s.buffs[id] = { day: G.s.day, name, skill: skillKey, amount };
+  toast(`${name}: +${amount} ${skillKey} for today`, 'good');
+  save(); events.change();
+}
+export function addNote(text) {
+  G.s.notes.unshift({ day: G.s.day, text });
+  G.s.notes.length = Math.min(G.s.notes.length, 14);
+  toast(text, 'tip');
+  save(); events.change();
+}
+export const activeBuffs = () => Object.values(G.s.buffs || {}).filter(b => b.day === G.s.day);
 export const vehicle = () => VEHICLES[G.s.vehicle];
 export function cargoCap() {
   let c = vehicle().cap;
@@ -180,9 +204,9 @@ export function rollFindsForBuilding(bId) {
   const b = BUILDING_BY_ID[bId];
   const L = LOCATION_BY_ID[b.loc];
   const epoch = restockEpoch();
-  const rng = mulberry32(hashStr(bId + ':' + epoch + ':' + skill('eye')));
+  const rng = mulberry32(hashStr(bId + ':' + epoch + ':' + G.s.skills.eye)); // base eye: a coffee buff must not reshuffle the barn
   const tier = Math.min(6, L.tier + (b.tierBonus || 0));
-  const count = b.finds + Math.floor((skill('eye') - 1) / 3);
+  const count = b.finds + Math.floor((G.s.skills.eye - 1) / 3);
   const cats = Object.assign({}, L.cats);
   if (b.cats) for (const k in b.cats) cats[k] = (cats[k] || 0) + b.cats[k];
   const eye = skill('eye');
@@ -267,6 +291,61 @@ export function setMem(items, ask, patience, bluffed) {
 }
 
 // ---------- Buying ----------
+// Generic haggle maths for anyone with a persona (waitresses, cops, bartenders, minigame hosts).
+export function acceptChanceP(P, offer, ask, bonus = 0) {
+  const r = offer / ask;
+  if (r >= 1) return 1;
+  const floor = 0.78 + P.floorAdj - skill('haggle') * 0.03 - bonus;
+  let c = clamp((r - floor) / 0.22, 0, 1);
+  if (P.firm && r >= 0.85) c = Math.min(1, c + 0.25);
+  return c;
+}
+// Add a find you got outside a barn (encounters, minigames). Goes in the vehicle if it fits, else the garage.
+export function gainFind(findId, cond, value, paid, from) {
+  const f = FIND_BY_ID[findId];
+  const it = { uid: G.s.uid++, findId, cond, value: Math.round(value), paid: Math.round(paid), estNoise: Math.random() * 2 - 1, from };
+  const inCar = f.size <= vehicle().maxSize && cargoUsed() + f.size <= cargoCap();
+  (inCar ? G.s.cargo : G.s.garage).push(it);
+  const c = (G.s.catalog[findId] ||= { seen: true, bought: 0, best: 0 });
+  c.bought++;
+  G.s.stats.spent += paid; G.s.stats.bought++;
+  addXP(10 + f.rarity * 8);
+  if (f.rarity === 5) milestone('legendary');
+  save(); events.change();
+  return inCar ? 'vehicle' : 'garage';
+}
+// Roll a single random find (for yard sales, cop trunks, mystery boxes, minigame prizes).
+export function rollFind(rng, tier, cats) {
+  const catList = cats || Object.keys(CATEGORIES);
+  const cat = catList[Math.floor(rng() * catList.length)];
+  const rarW = TIER_RARITY[Math.max(1, Math.min(6, tier))];
+  let rar = weighted(rng, rarW.map((w, r) => [r, w]).slice(1));
+  let pool = FINDS.filter(f => f.cat === cat && f.rarity === rar && f.size < 8);
+  while (!pool.length && rar > 1) { rar--; pool = FINDS.filter(f => f.cat === cat && f.rarity === rar && f.size < 8); }
+  if (!pool.length) pool = FINDS.filter(f => f.cat === cat && f.size < 8);
+  const f = pool[Math.floor(rng() * pool.length)];
+  const cond = weighted(rng, CONDITIONS.map((c, ci) => [ci, c.w]));
+  return { findId: f.id, cond, value: Math.round(f.base * CONDITIONS[cond].mult * (0.85 + rng() * 0.3)), estNoise: rng() * 2 - 1 };
+}
+// Area gossip for diners: the best thing sitting in each unlocked building right now.
+export function bestFindIn(locIds) {
+  let best = null;
+  for (const id of locIds) {
+    if (!G.s.unlockedLocs.includes(id)) continue;
+    const L = LOCATION_BY_ID[id];
+    for (const b of L.buildings) for (const it of rollFindsForBuilding(b.id)) if (!best || it.value > best.item.value) best = { item: it, L, b };
+  }
+  return best;
+}
+// Any day's hot-demand rumor (same maths as ensureDemand), for peeking at tomorrow.
+export function rumorForDay(day) {
+  const rng = mulberry32(hashStr('demand' + day));
+  for (const sh of SHOPS) for (const c in CATEGORIES) rng();
+  const hotShop = SHOPS[Math.floor(rng() * SHOPS.length)];
+  const hotCats = Object.keys(hotShop.rates);
+  return { shop: hotShop.id, cat: hotCats[Math.floor(rng() * hotCats.length)] };
+}
+
 export function canCarry(items) {
   items = [].concat(items);
   const big = items.find(it => FIND_BY_ID[it.findId].size > vehicle().maxSize);
@@ -572,12 +651,12 @@ export function runShopDay() {
   return out;
 }
 
-export function buyUpgrade(id) {
+export function buyUpgrade(id, price = UPGRADE_BY_ID[id].cost) {
   const u = UPGRADE_BY_ID[id];
   if (G.s.upgrades[id]) return 'Already owned.';
   if (u.needs === 'partner' && !G.s.partner) return 'You need a partner to run a truck.';
-  if (G.s.money < u.cost) return `Need ${fmt(u.cost)}.`;
-  G.s.money -= u.cost;
+  if (G.s.money < price) return `Need ${fmt(price)}.`;
+  G.s.money -= price;
   G.s.upgrades[id] = true;
   if (id === 'pickup') { G.s.vehicle = 'pickup'; milestone('pickup'); }
   save(); events.change();
