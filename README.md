@@ -127,9 +127,10 @@ Both are played with your own collection (the categories you've bought most), an
   each shop has a one-click **Sell everything they want** button with the total.
 - **Finds-left counter** in barns, and finds you've already spotted keep a dim marker after you walk away.
 - **End-of-day summary** when you sleep: net cash, sold/bought, best flip, distance, new catalog finds, detours.
-- **Settings (O)**: look sensitivity, invert Y, minimap size/off, spotted-find markers, finds counter, touch controls.
-- **Touch controls** (phones/tablets, auto-detected or forced on in Settings): left stick to move/drive, drag
-  anywhere to look, Use/Offer/Pile/Throw/Jump/Run/Light buttons and a menu row.
+- **Settings (O)**: look sensitivity, invert Y, minimap size/off, spotted-find markers, finds counter, touch controls on/off.
+- **Touch controls** (on by default, for phones, tablets and accessibility): left stick to move/drive, drag
+  anywhere to look, Use/Offer/Pile/Throw/Jump/Run/Light buttons and a menu row. Hide them with the **Hide ✕**
+  button (or in Settings) for a clearer screen on PC; the 🎮 button brings them back. Keyboard and mouse always work.
 - With nothing tracked, the pointer follows your next goal (toggle in the Missions panel). Arriving at a
   tracked place clears it.
 

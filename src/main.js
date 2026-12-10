@@ -6,7 +6,7 @@ import { Interior } from './interior.js';
 import { ShopFloor } from './shopfloor.js';
 import { EncounterScene, makeEncounter } from './encounters.js';
 import { initNav, updateNav } from './nav.js';
-import { SET, touchWanted } from './settings.js';
+import { SET, coarsePointer } from './settings.js';
 import { initTouch, updateTouch } from './touch.js';
 import { TOWN } from './data.js';
 import * as UI from './ui.js';
@@ -167,8 +167,7 @@ addEventListener('mousemove', e => {
   if (document.pointerLockElement === canvas || rmb) { input.mdx += e.movementX * SET.sens; input.mdy += e.movementY * SET.sens * (SET.invertY ? -1 : 1); }
 });
 
-const touchOn = touchWanted();
-if (touchOn) initTouch({ input, primary: () => scene3d()?.primary() });
+initTouch({ input, primary: () => scene3d()?.primary() });
 
 // ---------- loop ----------
 const timer = new THREE.Timer();
@@ -204,7 +203,7 @@ function frame(t) {
     renderer.render(interior.scene, camera);
   }
   updateNav(dt, camera, game.mode, game.playerPos());
-  lockHint.style.display = !touchOn && !isOpen() && document.pointerLockElement !== canvas ? 'block' : 'none';
+  lockHint.style.display = !coarsePointer() && !isOpen() && document.pointerLockElement !== canvas ? 'block' : 'none';
   updateTouch(game.mode, isOpen());
   input.pressed.clear(); input.mdx = input.mdy = 0;
   saveTimer += dt; hudTimer += dt;

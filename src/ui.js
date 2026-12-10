@@ -15,6 +15,7 @@ import { PERSONAS, DINERS } from './data.js';
 import { registerMinigames } from './minigames.js';
 import { destinations, destById, missions, setWaypoint, currentTarget } from './nav.js';
 import { SET, saveSettings } from './settings.js';
+import { setTouchVisible } from './touch.js';
 
 const $ = s => document.querySelector(s);
 function h(tag, attrs = {}, ...kids) {
@@ -820,8 +821,9 @@ PANELS.settings = () => {
       row('Minimap', choice('minimap', [['off', 'Off'], ['normal', 'Normal'], ['large', 'Large']])),
       row('Remember spotted finds', choice('highlightSpotted', [[false, 'Off'], [true, 'On']]), 'Finds you\'ve already sparkled past keep a dim marker, even out of range.'),
       row('Finds-left counter', choice('findCounter', [[false, 'Off'], [true, 'On']]), 'Shows how many finds are left in a building (crated ones count).'),
-      row('Touch controls', choice('touch', [['auto', 'Auto'], ['on', 'On'], ['off', 'Off']]), 'Auto turns them on for phones and tablets. Press Apply to reload with the change.'),
-      h('div', {}, btn('Apply touch change (reload)', () => location.reload()), btn('Done', closePanel, { cls: 'primary' })),
+      row('On-screen touch controls', h('span', {}, ...[[false, 'Off'], [true, 'On']].map(([v, label]) => btn(label, () => { setTouchVisible(v); rerender(); }, { cls: SET.touch === v ? 'primary' : '' }))),
+        'Stick, look-drag and buttons for phones, tablets and accessibility. Turn off for a clearer screen on PC (keyboard and mouse always work). Also: the Hide button in the touch menu, and 🎮 to bring them back.'),
+      h('div', {}, btn('Done', closePanel, { cls: 'primary' })),
     ],
   };
 };
